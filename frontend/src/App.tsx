@@ -33,9 +33,17 @@ import {
 } from './types/measurement'
 import {
   createDatasetLabel,
-  downloadLabelJson,
+  deriveSampleNameFromFilename,
+  downloadDataYaml,
+  downloadJsonFile,
+  downloadTextFile,
+  downloadYoloFlatSampleZip,
   downloadYoloLabels,
+  downloadYoloSampleZip,
+  generateDatasetJson,
+  generateYoloTxt,
   pointsAreClose,
+  sanitizeSampleName,
 } from './utils/datasetExport'
 import {
   computeMeasurementResult,
@@ -71,6 +79,8 @@ function App() {
   const [validations, setValidations] = useState<ValidationComparison[]>([])
   const [datasetLabels, setDatasetLabels] = useState<DatasetLabel[]>([])
   const [labelDraftPoints, setLabelDraftPoints] = useState<PolygonPoint[]>([])
+  const [sampleName, setSampleName] = useState('weld_sample')
+  const [isExportingZip, setIsExportingZip] = useState(false)
 
   useEffect(() => {
     return () => {
@@ -178,6 +188,7 @@ function App() {
       }
     })
     setUploadedFile(file)
+    setSampleName(deriveSampleNameFromFilename(file.name))
     setAnalyzeResult(null)
     setAnalyzeError(null)
     setRoiAnalyzeResult(null)
@@ -204,6 +215,7 @@ function App() {
     setValidations([])
     setDatasetLabels([])
     setLabelDraftPoints([])
+    setSampleName('weld_sample')
     setHint(null)
   }
 
@@ -796,6 +808,8 @@ function App() {
               hasImage={Boolean(state.imageUrl)}
               labels={datasetLabels}
               draftPoints={labelDraftPoints}
+              sampleName={sampleName}
+              onSampleNameChange={setSampleName}
               onFinalizeDraft={() => finalizeLabelDraft(false)}
               onClearDraft={() => {
                 setLabelDraftPoints([])
@@ -810,15 +824,70 @@ function App() {
                 setLabelDraftPoints([])
                 setHint('전체 라벨이 초기화되었습니다.')
               }}
-              onExportYolo={() => {
+              onExportYoloTxt={() => {
                 if (datasetLabels.length === 0) return
-                downloadYoloLabels(datasetLabels)
+                const name = sanitizeSampleName(sampleName)
+                downloadTextFile(generateYoloTxt(datasetLabels), `${name}.txt`)
+                setHint(`${name}.txt 다운로드를 시작했습니다.`)
+              }}
+              onExportLegacyYoloTxt={() => {
+                if (datasetLabels.length === 0) return
+                downloadYoloLabels(datasetLabels, 'yolo-labels.txt')
                 setHint('yolo-labels.txt 다운로드를 시작했습니다.')
               }}
               onExportJson={() => {
                 if (datasetLabels.length === 0) return
-                downloadLabelJson(datasetLabels)
-                setHint('weld-labels.json 다운로드를 시작했습니다.')
+                const name = sanitizeSampleName(sampleName)
+                downloadJsonFile(
+                  generateDatasetJson({
+                    labels: datasetLabels,
+                    sampleName: name,
+                    sourceImageName: state.imageFileName,
+                  }),
+                  `${name}.json`,
+                )
+                setHint(`${name}.json 다운로드를 시작했습니다.`)
+              }}
+              onExportDataYaml={() => {
+                downloadDataYaml('data.yaml')
+                setHint('data.yaml 다운로드를 시작했습니다.')
+              }}
+              isExportingZip={isExportingZip}
+              onExportSampleZip={() => {
+                if (datasetLabels.length === 0) return
+                setIsExportingZip(true)
+                void downloadYoloSampleZip({
+                  sampleName,
+                  labels: datasetLabels,
+                  imageFile: uploadedFile,
+                })
+                  .then(() => {
+                    setHint(
+                      `${sanitizeSampleName(sampleName)}.zip 다운로드를 시작했습니다.`,
+                    )
+                  })
+                  .catch(() => {
+                    setHint('YOLO 샘플 ZIP 생성에 실패했습니다.')
+                  })
+                  .finally(() => setIsExportingZip(false))
+              }}
+              onExportFlatPackage={() => {
+                if (datasetLabels.length === 0) return
+                setIsExportingZip(true)
+                void downloadYoloFlatSampleZip({
+                  sampleName,
+                  labels: datasetLabels,
+                  imageFile: uploadedFile,
+                })
+                  .then(() => {
+                    setHint(
+                      `${sanitizeSampleName(sampleName)}-package.zip 다운로드를 시작했습니다.`,
+                    )
+                  })
+                  .catch(() => {
+                    setHint('단일 샘플 패키지 ZIP 생성에 실패했습니다.')
+                  })
+                  .finally(() => setIsExportingZip(false))
               }}
             />
 
