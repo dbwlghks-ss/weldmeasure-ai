@@ -93,7 +93,9 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 ## Vercel 배포 (Frontend)
 
-GitHub 리포지토리를 연결한 뒤 Vercel에서 프로젝트를 Import합니다.
+배포 대상은 **frontend만** 해당합니다. FastAPI `backend/`는 Vercel에 올리지 않습니다.
+
+상세 설정·환경 변수·기능 제한 안내: **[DEPLOY.md](DEPLOY.md)**
 
 | 설정 | 값 |
 |---|---|
@@ -103,16 +105,40 @@ GitHub 리포지토리를 연결한 뒤 Vercel에서 프로젝트를 Import합�
 | Output Directory | `dist` |
 | Install Command | `npm install` |
 
-참고:
-- 배포 대상은 Frontend만 해당합니다. FastAPI `backend`는 Vercel에 올리지 않습니다.
-- Root Directory를 `frontend`로 지정해야 `package.json`과 Vite 설정을 올바르게 인식합니다.
+### 백엔드 미연결 시 (Vercel 배포본 기본)
 
-### GitHub → Vercel 권장 순서
+FastAPI가 연결되지 않으면 다음 기능은 **제한**됩니다.
 
-1. GitHub에 리포지토리를 만들고 코드를 push
-2. [Vercel](https://vercel.com)에서 **Add New Project** → 해당 GitHub repo Import
-3. Root Directory를 `frontend`로 설정
-4. Framework Preset이 Vite인지 확인 후 Deploy
+- Backend OpenCV 품질 분석
+- ROI OpenCV 분석
+- YOLO 추론 API
+
+백엔드 없이도 사용 가능:
+
+- 이미지 업로드
+- CAD 기준 치수 기반 수동 측정
+- W 결과 저장
+- CSV/TXT 리포트
+- AI 라벨링
+- YOLO TXT/JSON/ZIP export
+
+### 환경 변수
+
+`frontend/.env.example`:
+
+```env
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+나중에 FastAPI를 별도 호스팅(Railway, Render, VPS 등)한 뒤, Vercel **Environment Variables**에서 `VITE_API_BASE_URL`을 배포된 API 주소로 설정하면 백엔드 연동 기능이 활성화됩니다.
+
+### GitHub push 전
+
+루트 `.gitignore`로 아래가 제외되는지 확인하세요: `backend/.venv`, `node_modules`, `frontend/dist`, `runs/`, `*.pt`, `downloads/`, `__pycache__`, `.DS_Store`.
+
+`datasets/weld-seg/`는 현재 데모용 소량 데이터로 포함 가능합니다. 데이터셋이 커지면 `.gitignore`에 추가하거나 Git LFS를 검토하세요.
+
+권장 커밋 메시지: `Prepare frontend deployment for Vercel`
 
 ## 현재 단계
 

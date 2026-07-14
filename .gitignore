@@ -22,3 +22,15 @@ dist-ssr
 **/.venv/
 **/venv/
 *.pyc
+
+# Training artifacts & large binaries (do not push to GitHub)
+runs/
+*.pt
+downloads/
+*.zip
+
+# Local env
+.env
+.env.*
+!.env.example
+!**/.env.example
