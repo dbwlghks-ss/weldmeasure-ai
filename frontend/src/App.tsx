@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { BackendPanel } from './components/BackendPanel'
 import { ImageUploader } from './components/ImageUploader'
 import { MeasurementCanvas } from './components/MeasurementCanvas'
 import { ModeSelector } from './components/ModeSelector'
 import { ReportPanel } from './components/ReportPanel'
 import { ResultPanel } from './components/ResultPanel'
 import { WeldResultTable } from './components/WeldResultTable'
+import {
+  analyzeImageWithBackend,
+  checkBackendHealth,
+} from './services/api'
+import type {
+  BackendAnalyzeResponse,
+  BackendConnectionStatus,
+} from './types/api'
 import {
   createEmptyReferenceSegment,
   createEmptyWeldPath,
@@ -28,6 +37,13 @@ function App() {
   const [imageQuality, setImageQuality] = useState<ImageQualityReport | null>(
     null,
   )
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
+  const [backendStatus, setBackendStatus] =
+    useState<BackendConnectionStatus>('checking')
+  const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null)
+  const [analyzeResult, setAnalyzeResult] =
+    useState<BackendAnalyzeResponse | null>(null)
 
   useEffect(() => {
     return () => {
@@ -40,6 +56,16 @@ function App() {
     const timer = window.setTimeout(() => setHint(null), 3200)
     return () => window.clearTimeout(timer)
   }, [hint])
+
+  const refreshBackendHealth = useCallback(async () => {
+    setBackendStatus('checking')
+    const result = await checkBackendHealth()
+    setBackendStatus(result.ok ? 'connected' : 'disconnected')
+  }, [])
+
+  useEffect(() => {
+    void refreshBackendHealth()
+  }, [refreshBackendHealth])
 
   useEffect(() => {
     if (!state.imageUrl) {
@@ -115,6 +141,9 @@ function App() {
         knownLengthMm: prev.knownLengthMm,
       }
     })
+    setUploadedFile(file)
+    setAnalyzeResult(null)
+    setAnalyzeError(null)
     setHint('이미지가 업로드되었습니다. 기준 구간 A–B를 선택하세요.')
   }
 
@@ -123,8 +152,36 @@ function App() {
       if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl)
       return createInitialMeasurementState()
     })
+    setUploadedFile(null)
     setImageQuality(null)
+    setAnalyzeResult(null)
+    setAnalyzeError(null)
     setHint(null)
+  }
+
+  const handleBackendAnalyze = async () => {
+    if (!uploadedFile) {
+      setAnalyzeError('먼저 이미지를 업로드해주세요.')
+      return
+    }
+
+    setIsAnalyzing(true)
+    setAnalyzeError(null)
+    const response = await analyzeImageWithBackend(uploadedFile)
+    setIsAnalyzing(false)
+
+    if (!response.ok || !response.data) {
+      setAnalyzeResult(null)
+      setAnalyzeError(
+        response.error ?? '백엔드 서버가 실행 중인지 확인해주세요',
+      )
+      setBackendStatus('disconnected')
+      return
+    }
+
+    setAnalyzeResult(response.data)
+    setBackendStatus('connected')
+    setHint('백엔드 분석 stub 응답을 수신했습니다.')
   }
 
   const handleModeChange = (mode: MeasurementMode) => {
@@ -360,6 +417,20 @@ function App() {
               />
             </div>
 
+            <BackendPanel
+              connectionStatus={backendStatus}
+              onRecheck={() => {
+                void refreshBackendHealth()
+              }}
+              hasImage={Boolean(uploadedFile)}
+              isAnalyzing={isAnalyzing}
+              onAnalyze={() => {
+                void handleBackendAnalyze()
+              }}
+              analyzeError={analyzeError}
+              analyzeResult={analyzeResult}
+            />
+
             <div className="rounded-lg border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur">
               <div className="flex flex-wrap gap-2">
                 <button
@@ -484,9 +555,9 @@ function App() {
         </main>
 
         <footer className="mt-6 flex flex-col gap-2 border-t border-slate-200/80 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>현재 개발 단계: Manual Measurement MVP · AI / Backend 미연동</p>
+          <p>현재 개발 단계: Manual Measurement MVP · FastAPI stub 연동</p>
           <p className="font-medium text-slate-600">
-            캘리브레이션 유지 · W1/W2… 다중 저장 · CSV 내보내기
+            수동 측정 유지 · /health · /analyze-image 테스트
           </p>
         </footer>
       </div>
