@@ -1,0 +1,66 @@
+{
+  "format": "weldmeasure-dataset-v1",
+  "sampleName": "images",
+  "classMap": {
+    "weld": 0
+  },
+  "datasetHint": {
+    "path": "./datasets/weld-seg",
+    "imagesTrain": "images/train",
+    "imagesVal": "images/val",
+    "labelsTrain": "labels/train",
+    "labelsVal": "labels/val"
+  },
+  "sourceImageName": "images.jpg",
+  "imageFile": "images.jpg",
+  "labelFile": "images.txt",
+  "count": 1,
+  "labels": [
+    {
+      "id": "7c347b37-3ce8-4d3d-8f4b-b485c34d0ee1",
+      "label": "weld",
+      "classId": 0,
+      "displayIndex": 1,
+      "points": [
+        {
+          "x": 9.57386363636363,
+          "y": 174.72348484848484
+        },
+        {
+          "x": 504.501893939394,
+          "y": 165.21969696969697
+        },
+        {
+          "x": 504.501893939394,
+          "y": 227.3598484848485
+        },
+        {
+          "x": 12.498106060606055,
+          "y": 230.2840909090909
+        }
+      ],
+      "normalizedPoints": [
+        {
+          "x": 0.018518111482328105,
+          "y": 0.45265151515151514
+        },
+        {
+          "x": 0.9758257136158491,
+          "y": 0.42803030303030304
+        },
+        {
+          "x": 0.9758257136158491,
+          "y": 0.5890151515151516
+        },
+        {
+          "x": 0.024174286384150978,
+          "y": 0.5965909090909091
+        }
+      ],
+      "createdAt": "2026-07-14T06:33:28.985Z",
+      "sourceImageName": "images.jpg",
+      "imageWidth": 517,
+      "imageHeight": 386
+    }
+  ]
+}
