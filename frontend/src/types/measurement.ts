@@ -104,27 +104,71 @@ export interface MeasurementResult {
  * A saved weld measurement on the current image.
  * Distinct from the in-progress draft `weldPath`.
  */
+export type MeasurementMethod = 'manual' | 'roi-opencv'
+
 export interface WeldMeasurementResult {
   id: string
   /** Auto-assigned display id, e.g. W1, W2, W3 */
   label: string
   name: string
+  measurementMethod: MeasurementMethod
+  /** Polyline points for manual measurements (empty for ROI-only saves) */
   points: Point2D[]
+  /** ROI box for OpenCV ROI measurements */
+  roi: ImageRoi | null
   pixelLength: number
-  actualLengthMm: number
+  /** Null when saved without calibration */
+  actualLengthMm: number | null
   confidenceScore: number
   confidenceLabel: string
   warnings: string[]
   createdAt: string
+  /** Optional ROI overlay preview (base64 PNG without data-URL prefix) */
+  overlayImageBase64: string | null
 }
 
 /** Aggregate stats over saved weld results */
 export interface WeldSummaryStats {
   count: number
+  manualCount: number
+  roiOpencvCount: number
   averageLengthMm: number | null
   minLengthMm: number | null
   maxLengthMm: number | null
   averageConfidence: number | null
+  remeasureCount: number
+}
+
+/** Judgment from percent error between two weld lengths */
+export type ValidationJudgment = '양호' | '참고 가능' | '재측정 필요'
+
+/**
+ * Saved comparison between a reference (often Manual) and a target
+ * (often ROI OpenCV) weld measurement.
+ */
+export interface ValidationComparison {
+  id: string
+  referenceWeldId: string
+  targetWeldId: string
+  referenceMethod: MeasurementMethod
+  targetMethod: MeasurementMethod
+  referenceLengthMm: number
+  targetLengthMm: number
+  absoluteErrorMm: number
+  percentError: number
+  accuracyScore: number
+  judgment: ValidationJudgment
+  createdAt: string
+}
+
+/** Aggregate stats over saved validation comparisons */
+export interface ValidationSummaryStats {
+  count: number
+  averageAbsoluteErrorMm: number | null
+  averagePercentError: number | null
+  averageAccuracyScore: number | null
+  goodCount: number
+  referenceOkCount: number
   remeasureCount: number
 }
 

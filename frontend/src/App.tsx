@@ -5,6 +5,7 @@ import { MeasurementCanvas } from './components/MeasurementCanvas'
 import { ModeSelector } from './components/ModeSelector'
 import { ReportPanel } from './components/ReportPanel'
 import { ResultPanel } from './components/ResultPanel'
+import { ValidationPanel } from './components/ValidationPanel'
 import { WeldResultTable } from './components/WeldResultTable'
 import { WeldRoiAnalysisPanel } from './components/WeldRoiAnalysisPanel'
 import {
@@ -26,14 +27,20 @@ import {
   type ImageRoi,
   type MeasurementMode,
   type Point2D,
+  type ValidationComparison,
 } from './types/measurement'
 import {
   computeMeasurementResult,
   computeWeldSummaryStats,
+  createSavedRoiWeldResult,
   createSavedWeldResult,
   downloadWeldsCsv,
 } from './utils/geometry'
 import { analyzeImageQuality } from './utils/imageQuality'
+import {
+  computeValidationSummary,
+  downloadValidationCsv,
+} from './utils/validation'
 
 function App() {
   const [state, setState] = useState(createInitialMeasurementState)
@@ -52,6 +59,8 @@ function App() {
   const [roiAnalyzeError, setRoiAnalyzeError] = useState<string | null>(null)
   const [roiAnalyzeResult, setRoiAnalyzeResult] =
     useState<BackendWeldRoiResponse | null>(null)
+  const [roiResultSaved, setRoiResultSaved] = useState(false)
+  const [validations, setValidations] = useState<ValidationComparison[]>([])
 
   useEffect(() => {
     return () => {
@@ -99,6 +108,11 @@ function App() {
   const summary = useMemo(
     () => computeWeldSummaryStats(state.savedWelds),
     [state.savedWelds],
+  )
+
+  const validationSummary = useMemo(
+    () => computeValidationSummary(validations),
+    [validations],
   )
 
   const result = useMemo(
@@ -156,6 +170,8 @@ function App() {
     setAnalyzeError(null)
     setRoiAnalyzeResult(null)
     setRoiAnalyzeError(null)
+    setRoiResultSaved(false)
+    setValidations([])
     setHint('이미지가 업로드되었습니다. 기준 구간 A–B를 선택하세요.')
   }
 
@@ -170,6 +186,8 @@ function App() {
     setAnalyzeError(null)
     setRoiAnalyzeResult(null)
     setRoiAnalyzeError(null)
+    setRoiResultSaved(false)
+    setValidations([])
     setHint(null)
   }
 
@@ -229,6 +247,7 @@ function App() {
     }
 
     setRoiAnalyzeResult(response.data)
+    setRoiResultSaved(false)
     setBackendStatus('connected')
     setHint(
       `ROI 분석 완료 · ${response.data.estimated_pixel_length.toFixed(1)} px` +
@@ -268,6 +287,7 @@ function App() {
     setState((prev) => ({ ...prev, roi }))
     setRoiAnalyzeResult(null)
     setRoiAnalyzeError(null)
+    setRoiResultSaved(false)
     if (roi) {
       setHint(
         `ROI 지정됨 (${Math.round(roi.width)}×${Math.round(roi.height)} px)`,
@@ -341,7 +361,47 @@ function App() {
       mode: 'weld',
     }))
     setHint(
-      `${saved.label} 저장 완료 (${saved.actualLengthMm.toFixed(2)} mm). 다음 용접부를 측정하세요.`,
+      `${saved.label} 저장 완료 (${saved.actualLengthMm !== null ? `${saved.actualLengthMm.toFixed(2)} mm` : 'px only'}). 다음 용접부를 측정하세요.`,
+    )
+  }
+
+  const handleSaveRoiResult = () => {
+    if (!roiAnalyzeResult) {
+      setHint('저장할 ROI 분석 결과가 없습니다.')
+      return
+    }
+
+    const saved = createSavedRoiWeldResult({
+      analysis: {
+        roi: {
+          x: roiAnalyzeResult.roi.x,
+          y: roiAnalyzeResult.roi.y,
+          width: roiAnalyzeResult.roi.width,
+          height: roiAnalyzeResult.roi.height,
+        },
+        estimated_pixel_length: roiAnalyzeResult.estimated_pixel_length,
+        estimated_length_mm: roiAnalyzeResult.estimated_length_mm,
+        confidence_score: roiAnalyzeResult.confidence_score,
+        confidence_label: roiAnalyzeResult.confidence_label,
+        warnings: roiAnalyzeResult.warnings,
+        overlay_image_base64: roiAnalyzeResult.overlay_image_base64,
+      },
+      weldNumber: state.nextWeldNumber,
+    })
+
+    setState((prev) => ({
+      ...prev,
+      savedWelds: [...prev.savedWelds, saved],
+      nextWeldNumber: prev.nextWeldNumber + 1,
+      mode: 'roi',
+    }))
+    setRoiResultSaved(true)
+    setHint(
+      `${saved.label} ROI OpenCV 결과 저장 완료` +
+        (saved.actualLengthMm !== null
+          ? ` (${saved.actualLengthMm.toFixed(2)} mm).`
+          : ' (캘리브레이션 없음).') +
+        ' 다음 ROI를 선택하거나 다시 분석하세요.',
     )
   }
 
@@ -350,7 +410,26 @@ function App() {
       ...prev,
       savedWelds: prev.savedWelds.filter((w) => w.id !== id),
     }))
+    setValidations((prev) =>
+      prev.filter((c) => c.referenceWeldId !== id && c.targetWeldId !== id),
+    )
     setHint('저장된 용접부가 삭제되었습니다.')
+  }
+
+  const handleSaveValidation = (comparison: ValidationComparison) => {
+    setValidations((prev) => [...prev, comparison])
+    setHint('비교 결과가 저장되었습니다.')
+  }
+
+  const handleDeleteValidation = (id: string) => {
+    setValidations((prev) => prev.filter((c) => c.id !== id))
+    setHint('비교 결과가 삭제되었습니다.')
+  }
+
+  const handleExportValidationCsv = () => {
+    if (validations.length === 0) return
+    downloadValidationCsv(validations, state.savedWelds)
+    setHint('weldmeasure-validation-results.csv 다운로드를 시작했습니다.')
   }
 
   const handleExportCsv = () => {
@@ -379,6 +458,7 @@ function App() {
     setState((prev) => ({ ...prev, roi: null }))
     setRoiAnalyzeResult(null)
     setRoiAnalyzeError(null)
+    setRoiResultSaved(false)
     setHint('ROI가 초기화되었습니다.')
   }
 
@@ -432,8 +512,10 @@ function App() {
     }))
     setRoiAnalyzeResult(null)
     setRoiAnalyzeError(null)
+    setRoiResultSaved(false)
+    setValidations([])
     setHint(
-      '전체 초기화: 기준·경로·ROI·저장된 용접부 결과가 모두 지워졌습니다.',
+      '전체 초기화: 기준·경로·ROI·저장된 용접부·검증 결과가 모두 지워졌습니다.',
     )
   }
 
@@ -522,13 +604,17 @@ function App() {
               isAnalyzing={isRoiAnalyzing}
               error={roiAnalyzeError}
               result={roiAnalyzeResult}
+              nextWeldLabel={nextWeldLabel}
+              canSaveResult={Boolean(roiAnalyzeResult) && !roiResultSaved}
               onAnalyze={() => {
                 void handleRoiAnalyze()
               }}
               onClearResult={() => {
                 setRoiAnalyzeResult(null)
                 setRoiAnalyzeError(null)
+                setRoiResultSaved(false)
               }}
+              onSaveResult={handleSaveRoiResult}
             />
 
             <div className="rounded-lg border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur">
@@ -627,6 +713,15 @@ function App() {
               onExportCsv={handleExportCsv}
             />
 
+            <ValidationPanel
+              welds={state.savedWelds}
+              comparisons={validations}
+              summary={validationSummary}
+              onSave={handleSaveValidation}
+              onDelete={handleDeleteValidation}
+              onExportCsv={handleExportValidationCsv}
+            />
+
             <ReportPanel
               imageFileName={state.imageFileName}
               imageNaturalSize={state.imageNaturalSize}
@@ -637,6 +732,8 @@ function App() {
               welds={state.savedWelds}
               summary={summary}
               draft={result}
+              validations={validations}
+              validationSummary={validationSummary}
               onStatus={setHint}
             />
           </section>

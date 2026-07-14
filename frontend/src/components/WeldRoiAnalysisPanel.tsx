@@ -11,8 +11,11 @@ interface WeldRoiAnalysisPanelProps {
   isAnalyzing: boolean
   error: string | null
   result: BackendWeldRoiResponse | null
+  nextWeldLabel: string
+  canSaveResult: boolean
   onAnalyze: () => void
   onClearResult: () => void
+  onSaveResult: () => void
 }
 
 function labelTone(label: BackendConfidenceLabel): string {
@@ -39,8 +42,11 @@ export function WeldRoiAnalysisPanel({
   isAnalyzing,
   error,
   result,
+  nextWeldLabel,
+  canSaveResult,
   onAnalyze,
   onClearResult,
+  onSaveResult,
 }: WeldRoiAnalysisPanelProps) {
   const canAnalyze = Boolean(hasImage && roi && roi.width > 0 && roi.height > 0)
 
@@ -55,8 +61,8 @@ export function WeldRoiAnalysisPanel({
             반자동 용접부 후보 추출
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-            ROI를 지정한 뒤 분석합니다. 결과는 미리보기이며 W 테이블에 자동
-            저장되지 않습니다.
+            ROI 분석 후 확인되면 W 테이블에 저장할 수 있습니다. 저장해도 미리보기는
+            유지되며, 다음 ROI를 이어서 지정할 수 있습니다.
           </p>
         </div>
         <button
@@ -136,7 +142,7 @@ export function WeldRoiAnalysisPanel({
               <dd className="font-semibold text-slate-900">
                 {result.estimated_length_mm !== null
                   ? `${result.estimated_length_mm.toFixed(2)} mm`
-                  : '—'}
+                  : '— (캘리브레이션 없음)'}
               </dd>
             </div>
             <div className="flex justify-between gap-3">
@@ -197,12 +203,18 @@ export function WeldRoiAnalysisPanel({
 
           <button
             type="button"
-            disabled
-            title="다음 단계에서 분석 미리보기를 W 항목으로 저장할 수 있습니다"
-            className="w-full cursor-not-allowed rounded-md border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-slate-400"
+            disabled={!canSaveResult}
+            onClick={onSaveResult}
+            className="w-full rounded-md bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
           >
-            분석 결과를 W 항목으로 저장 (준비 중)
+            ROI 결과를 W 항목으로 저장 ({nextWeldLabel})
           </button>
+          {!canSaveResult && result && (
+            <p className="text-[11px] text-slate-500">
+              이미 이 미리보기를 저장했거나 저장할 수 없는 상태입니다. 새 ROI를
+              분석하면 다시 저장할 수 있습니다.
+            </p>
+          )}
         </div>
       )}
     </div>

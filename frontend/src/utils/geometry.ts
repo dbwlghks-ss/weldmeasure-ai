@@ -2,6 +2,7 @@ import type {
   CanvasDisplayLayout,
   ImageNaturalSize,
   ImageQualityReport,
+  ImageRoi,
   MeasurementResult,
   MeasurementStatus,
   Point2D,
@@ -254,14 +255,67 @@ export function createSavedWeldResult(input: {
     id: crypto.randomUUID(),
     label,
     name: label,
+    measurementMethod: 'manual',
     points: weldPath.points.map((p) => ({ ...p })),
+    roi: null,
     pixelLength: draft.weldLengthPx,
     actualLengthMm: draft.weldLengthMm,
     confidenceScore: score,
     confidenceLabel: draft.confidenceBreakdown.overall.label,
     warnings: [...draft.warnings],
     createdAt: new Date().toISOString(),
+    overlayImageBase64: null,
   }
+}
+
+/**
+ * Snapshot an OpenCV ROI analysis preview into a saved weld result.
+ * actualLengthMm may be null when calibration was missing.
+ */
+export function createSavedRoiWeldResult(input: {
+  analysis: {
+    roi: ImageRoi
+    estimated_pixel_length: number
+    estimated_length_mm: number | null
+    confidence_score: number
+    confidence_label: string
+    warnings: string[]
+    overlay_image_base64: string | null
+  }
+  weldNumber: number
+}): WeldMeasurementResult {
+  const { analysis, weldNumber } = input
+  const label = `W${weldNumber}`
+  const warnings = [...analysis.warnings]
+  if (analysis.estimated_length_mm === null) {
+    if (!warnings.some((w) => w.includes('캘리브레이션'))) {
+      warnings.push('캘리브레이션 없음')
+    }
+  }
+
+  const { x, y, width, height } = analysis.roi
+
+  return {
+    id: crypto.randomUUID(),
+    label,
+    name: label,
+    measurementMethod: 'roi-opencv',
+    points: [],
+    roi: { x, y, width, height },
+    pixelLength: analysis.estimated_pixel_length,
+    actualLengthMm: analysis.estimated_length_mm,
+    confidenceScore: analysis.confidence_score,
+    confidenceLabel: analysis.confidence_label,
+    warnings,
+    createdAt: new Date().toISOString(),
+    overlayImageBase64: analysis.overlay_image_base64,
+  }
+}
+
+export function measurementMethodLabel(
+  method: WeldMeasurementResult['measurementMethod'],
+): string {
+  return method === 'manual' ? 'Manual' : 'ROI OpenCV'
 }
 
 export function computeWeldSummaryStats(
@@ -270,6 +324,8 @@ export function computeWeldSummaryStats(
   if (welds.length === 0) {
     return {
       count: 0,
+      manualCount: 0,
+      roiOpencvCount: 0,
       averageLengthMm: null,
       minLengthMm: null,
       maxLengthMm: null,
@@ -278,16 +334,23 @@ export function computeWeldSummaryStats(
     }
   }
 
-  const lengths = welds.map((w) => w.actualLengthMm)
+  const lengths = welds
+    .map((w) => w.actualLengthMm)
+    .filter((v): v is number => v !== null)
   const scores = welds.map((w) => w.confidenceScore)
-  const sumLength = lengths.reduce((a, b) => a + b, 0)
   const sumScore = scores.reduce((a, b) => a + b, 0)
 
   return {
     count: welds.length,
-    averageLengthMm: sumLength / welds.length,
-    minLengthMm: Math.min(...lengths),
-    maxLengthMm: Math.max(...lengths),
+    manualCount: welds.filter((w) => w.measurementMethod === 'manual').length,
+    roiOpencvCount: welds.filter((w) => w.measurementMethod === 'roi-opencv')
+      .length,
+    averageLengthMm:
+      lengths.length > 0
+        ? lengths.reduce((a, b) => a + b, 0) / lengths.length
+        : null,
+    minLengthMm: lengths.length > 0 ? Math.min(...lengths) : null,
+    maxLengthMm: lengths.length > 0 ? Math.max(...lengths) : null,
     averageConfidence: sumScore / welds.length,
     remeasureCount: welds.filter((w) => w.confidenceScore < 70).length,
   }
@@ -305,6 +368,7 @@ function escapeCsvCell(value: string | number): string {
 export function buildWeldsCsv(welds: WeldMeasurementResult[]): string {
   const header = [
     'Weld ID',
+    'Method',
     'Length(mm)',
     'Pixel Length(px)',
     'Confidence Score',
@@ -315,7 +379,10 @@ export function buildWeldsCsv(welds: WeldMeasurementResult[]): string {
   const rows = welds.map((weld) =>
     [
       escapeCsvCell(weld.label),
-      escapeCsvCell(weld.actualLengthMm.toFixed(4)),
+      escapeCsvCell(measurementMethodLabel(weld.measurementMethod)),
+      escapeCsvCell(
+        weld.actualLengthMm !== null ? weld.actualLengthMm.toFixed(4) : '',
+      ),
       escapeCsvCell(weld.pixelLength.toFixed(2)),
       escapeCsvCell(weld.confidenceScore),
       escapeCsvCell(weld.confidenceLabel),

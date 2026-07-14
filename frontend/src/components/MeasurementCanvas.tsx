@@ -24,6 +24,8 @@ const DRAFT_POINT = '#f59e0b'
 const DRAFT_STROKE = '#ea580c'
 const SAVED_STROKE = 'rgba(251, 191, 36, 0.45)'
 const SAVED_POINT = 'rgba(251, 191, 36, 0.55)'
+const SAVED_ROI_STROKE = 'rgba(124, 58, 237, 0.85)'
+const SAVED_ROI_FILL = 'rgba(124, 58, 237, 0.12)'
 const ROI_STROKE = '#16a34a'
 const ROI_FILL = 'rgba(22, 163, 74, 0.12)'
 const ROI_PREVIEW = '#7c3aed'
@@ -204,9 +206,15 @@ export function MeasurementCanvas({
       ctx.stroke()
     }
 
-    const drawRoiBox = (box: ImageRoi, stroke: string, dashed = false) => {
+    const drawRoiBox = (
+      box: ImageRoi,
+      stroke: string,
+      fill: string,
+      labelText: string,
+      dashed = false,
+    ) => {
       ctx.save()
-      ctx.fillStyle = ROI_FILL
+      ctx.fillStyle = fill
       ctx.fillRect(box.x, box.y, box.width, box.height)
       ctx.strokeStyle = stroke
       ctx.lineWidth = Math.max(2, 2.5 / layout.scale)
@@ -215,7 +223,11 @@ export function MeasurementCanvas({
       ctx.setLineDash([])
       ctx.font = `600 ${fontSize}px IBM Plex Sans, sans-serif`
       ctx.fillStyle = stroke
-      ctx.fillText('ROI', box.x + 6 / layout.scale, box.y + fontSize + 4 / layout.scale)
+      ctx.fillText(
+        labelText,
+        box.x + 6 / layout.scale,
+        box.y + fontSize + 4 / layout.scale,
+      )
       ctx.restore()
     }
 
@@ -229,6 +241,17 @@ export function MeasurementCanvas({
     }
 
     for (const weld of savedWelds) {
+      if (weld.measurementMethod === 'roi-opencv' && weld.roi) {
+        drawRoiBox(
+          weld.roi,
+          SAVED_ROI_STROKE,
+          SAVED_ROI_FILL,
+          `${weld.label} · ROI`,
+          false,
+        )
+        continue
+      }
+
       drawPolyline(weld.points, SAVED_STROKE, savedLineWidth)
       weld.points.forEach((point) => {
         drawPoint(point, SAVED_POINT, null, savedPointRadius)
@@ -266,10 +289,10 @@ export function MeasurementCanvas({
     }
 
     if (roi) {
-      drawRoiBox(roi, ROI_STROKE, false)
+      drawRoiBox(roi, ROI_STROKE, ROI_FILL, 'ROI', false)
     }
     if (roiPreview) {
-      drawRoiBox(roiPreview, ROI_PREVIEW, true)
+      drawRoiBox(roiPreview, ROI_PREVIEW, SAVED_ROI_FILL, 'ROI', true)
     }
     if (pendingCorner) {
       drawPoint(pendingCorner, ROI_PREVIEW, 'ROI1', draftPointRadius)

@@ -3,6 +3,8 @@ import type {
   ImageNaturalSize,
   ImageQualityReport,
   MeasurementResult,
+  ValidationComparison,
+  ValidationSummaryStats,
   WeldMeasurementResult,
   WeldSummaryStats,
 } from '../types/measurement'
@@ -22,6 +24,8 @@ interface ReportPanelProps {
   welds: WeldMeasurementResult[]
   summary: WeldSummaryStats
   draft: MeasurementResult
+  validations?: ValidationComparison[]
+  validationSummary?: ValidationSummaryStats
   onStatus?: (message: string) => void
 }
 
@@ -35,6 +39,8 @@ export function ReportPanel({
   welds,
   summary,
   draft,
+  validations = [],
+  validationSummary,
   onStatus,
 }: ReportPanelProps) {
   const [open, setOpen] = useState(true)
@@ -62,6 +68,8 @@ export function ReportPanel({
       welds,
       summary,
       draft,
+      validations,
+      validationSummary,
     })
     setReportText(text)
     setOpen(true)

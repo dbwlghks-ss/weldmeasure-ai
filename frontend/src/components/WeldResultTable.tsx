@@ -1,4 +1,5 @@
 import type { WeldMeasurementResult, WeldSummaryStats } from '../types/measurement'
+import { measurementMethodLabel } from '../utils/geometry'
 
 interface WeldResultTableProps {
   welds: WeldMeasurementResult[]
@@ -32,6 +33,9 @@ export function WeldResultTable({
           </p>
           <p className="mt-1 text-sm font-semibold text-slate-900">
             {welds.length}개 저장됨
+            <span className="ml-2 text-xs font-medium text-slate-500">
+              Manual {summary.manualCount} · ROI OpenCV {summary.roiOpencvCount}
+            </span>
           </p>
         </div>
         <button
@@ -46,9 +50,9 @@ export function WeldResultTable({
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <SummaryCard label="개수" value={`${summary.count}`} />
+        <SummaryCard label="Manual" value={`${summary.manualCount}`} />
+        <SummaryCard label="ROI OpenCV" value={`${summary.roiOpencvCount}`} />
         <SummaryCard label="평균 길이" value={`${formatMm(summary.averageLengthMm)} mm`} />
-        <SummaryCard label="최소 길이" value={`${formatMm(summary.minLengthMm)} mm`} />
-        <SummaryCard label="최대 길이" value={`${formatMm(summary.maxLengthMm)} mm`} />
         <SummaryCard
           label="평균 신뢰도"
           value={formatScore(summary.averageConfidence)}
@@ -62,8 +66,8 @@ export function WeldResultTable({
 
       {welds.length === 0 ? (
         <p className="rounded-md border border-dashed border-slate-200 bg-slate-50 px-3 py-6 text-center text-xs text-slate-500">
-          아직 저장된 용접부가 없습니다. 경로를 측정한 뒤 「측정 결과 저장」을
-          누르세요.
+          아직 저장된 용접부가 없습니다. 수동 경로 저장 또는 ROI 분석 결과 저장을
+          사용하세요.
         </p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-slate-200">
@@ -71,6 +75,7 @@ export function WeldResultTable({
             <thead className="bg-slate-100 text-slate-600">
               <tr>
                 <th className="px-2.5 py-2 font-semibold">Weld ID</th>
+                <th className="px-2.5 py-2 font-semibold">방식</th>
                 <th className="px-2.5 py-2 font-semibold">길이(mm)</th>
                 <th className="px-2.5 py-2 font-semibold">픽셀(px)</th>
                 <th className="px-2.5 py-2 font-semibold">신뢰도</th>
@@ -88,7 +93,22 @@ export function WeldResultTable({
                   <td className="px-2.5 py-2 font-semibold text-blue-800">
                     {weld.label}
                   </td>
-                  <td className="px-2.5 py-2">{weld.actualLengthMm.toFixed(2)}</td>
+                  <td className="px-2.5 py-2">
+                    <span
+                      className={
+                        weld.measurementMethod === 'manual'
+                          ? 'rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800'
+                          : 'rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800'
+                      }
+                    >
+                      {measurementMethodLabel(weld.measurementMethod)}
+                    </span>
+                  </td>
+                  <td className="px-2.5 py-2">
+                    {weld.actualLengthMm !== null
+                      ? weld.actualLengthMm.toFixed(2)
+                      : '—'}
+                  </td>
                   <td className="px-2.5 py-2">{weld.pixelLength.toFixed(1)}</td>
                   <td className="px-2.5 py-2">{weld.confidenceScore}</td>
                   <td className="px-2.5 py-2">{weld.confidenceLabel}</td>
