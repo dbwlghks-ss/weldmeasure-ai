@@ -1,7 +1,7 @@
 import type {
   CanvasDisplayLayout,
-  ConfidenceVerdict,
   ImageNaturalSize,
+  ImageQualityReport,
   MeasurementResult,
   MeasurementStatus,
   Point2D,
@@ -11,6 +11,12 @@ import type {
   WeldPath,
   WeldSummaryStats,
 } from '../types/measurement'
+import {
+  computeConfidenceBreakdown,
+  confidenceVerdictFromScore,
+} from './confidence'
+
+export { confidenceVerdictFromScore, confidenceVerdictLabel } from './confidence'
 
 /** Euclidean distance between two points (pixels). */
 export function distance(a: Point2D, b: Point2D): number {
@@ -156,117 +162,6 @@ export function resolveMeasurementStatus(input: {
   return { status: 'complete', label: '측정 완료' }
 }
 
-export function confidenceVerdictFromScore(
-  score: number | null,
-): ConfidenceVerdict {
-  if (score === null) return null
-  if (score >= 85) return 'reliable'
-  if (score >= 70) return 'reference'
-  return 'remeasure'
-}
-
-export function confidenceVerdictLabel(verdict: ConfidenceVerdict): string {
-  switch (verdict) {
-    case 'reliable':
-      return '신뢰 가능'
-    case 'reference':
-      return '참고 가능'
-    case 'remeasure':
-      return '재측정 권장'
-    default:
-      return '—'
-  }
-}
-
-/**
- * MVP confidence heuristic (0–100).
- * Returns null when measurement is not yet possible.
- */
-export function computeConfidenceScore(input: {
-  imageSize: ImageNaturalSize | null
-  referencePx: number | null
-  knownLengthMm: number
-  weldPx: number | null
-  weldPointCount: number
-}): { score: number | null; warnings: string[] } {
-  const warnings: string[] = []
-  const { imageSize, referencePx, knownLengthMm, weldPx, weldPointCount } =
-    input
-
-  if (knownLengthMm <= 0) {
-    return { score: null, warnings }
-  }
-  if (referencePx === null || referencePx <= 0) {
-    return { score: null, warnings }
-  }
-  if (weldPointCount < 2 || weldPx === null || weldPx <= 0) {
-    return { score: null, warnings }
-  }
-
-  let score = 88
-
-  // Reference length quality
-  if (referencePx < 100) {
-    score -= 18
-    warnings.push('기준선이 100px 미만입니다. 더 긴 기준 구간을 권장합니다.')
-  } else if (referencePx < 200) {
-    score -= 8
-    warnings.push('기준선이 다소 짧습니다. 가능하면 200px 이상을 사용하세요.')
-  } else if (referencePx >= 300) {
-    score += 4
-  }
-
-  // Image resolution
-  if (imageSize) {
-    const minSide = Math.min(imageSize.width, imageSize.height)
-    const maxSide = Math.max(imageSize.width, imageSize.height)
-    if (minSide < 480 || maxSide < 640) {
-      score -= 15
-      warnings.push('이미지 해상도가 낮아 측정 정밀도에 불리합니다.')
-    } else if (minSide < 720) {
-      score -= 6
-      warnings.push('이미지 해상도가 다소 낮습니다.')
-    }
-  }
-
-  // Weld path length quality
-  if (weldPx < 40) {
-    score -= 14
-    warnings.push('용접 경로가 너무 짧습니다.')
-  } else if (weldPx < 80) {
-    score -= 6
-  }
-
-  // Path detail
-  if (weldPointCount >= 4) {
-    score += 3
-  } else if (weldPointCount === 2) {
-    score -= 4
-    warnings.push('용접 경로 점이 2개뿐입니다. 곡선이면 점을 더 추가하세요.')
-  }
-
-  // Relative length sanity vs reference
-  const ratio = weldPx / referencePx
-  if (ratio > 20) {
-    score -= 10
-    warnings.push('용접 경로가 기준선 대비 매우 깁니다. 스케일을 확인하세요.')
-  } else if (ratio > 10) {
-    score -= 5
-    warnings.push('용접 경로가 기준선 대비 깁니다.')
-  } else if (ratio < 0.05) {
-    score -= 10
-    warnings.push('용접 경로가 기준선 대비 매우 짧습니다. 측정을 확인하세요.')
-  } else if (ratio < 0.1) {
-    score -= 5
-    warnings.push('용접 경로가 기준선 대비 짧습니다.')
-  }
-
-  return {
-    score: clamp(Math.round(score), 0, 100),
-    warnings,
-  }
-}
-
 /**
  * Derive displayable measurement results for the result panel / overlays.
  */
@@ -274,8 +169,11 @@ export function computeMeasurementResult(
   segment: ReferenceSegment,
   weldPath: WeldPath,
   knownLengthMm: number,
-  imageSize: ImageNaturalSize | null,
   hasImage: boolean,
+  options: {
+    imageQuality?: ImageQualityReport | null
+    savedAverageConfidence?: number | null
+  } = {},
 ): MeasurementResult {
   const referencePx = referenceLengthPx(segment)
   const hasReference = referencePx !== null
@@ -291,13 +189,17 @@ export function computeMeasurementResult(
       ? pxToMm(weldPx, calibration.pixelsPerMm)
       : null
 
-  const { score, warnings } = computeConfidenceScore({
-    imageSize,
+  const confidenceBreakdown = computeConfidenceBreakdown({
+    imageQuality: options.imageQuality ?? null,
     referencePx,
     knownLengthMm,
     weldPx,
     weldPointCount: weldPath.points.length,
+    savedAverageConfidence: options.savedAverageConfidence ?? null,
   })
+
+  const score = confidenceBreakdown.overall.score
+  const warnings = confidenceBreakdown.overall.warnings
 
   const { status, label } = resolveMeasurementStatus({
     hasImage,
@@ -316,6 +218,7 @@ export function computeMeasurementResult(
     pixelsPerMm: calibration.pixelsPerMm,
     confidenceScore: score,
     confidenceVerdict: confidenceVerdictFromScore(score),
+    confidenceBreakdown,
     status,
     statusLabel: label,
     warnings,
@@ -337,13 +240,15 @@ export function createSavedWeldResult(input: {
     weldPath.points.length < 2 ||
     draft.weldLengthPx === null ||
     draft.weldLengthMm === null ||
-    draft.confidenceScore === null ||
-    draft.confidenceVerdict === null
+    draft.confidenceBreakdown.measurement.score === null ||
+    draft.confidenceBreakdown.overall.score === null ||
+    draft.confidenceBreakdown.overall.label === null
   ) {
     return null
   }
 
   const label = `W${weldNumber}`
+  const score = draft.confidenceBreakdown.overall.score
 
   return {
     id: crypto.randomUUID(),
@@ -352,8 +257,8 @@ export function createSavedWeldResult(input: {
     points: weldPath.points.map((p) => ({ ...p })),
     pixelLength: draft.weldLengthPx,
     actualLengthMm: draft.weldLengthMm,
-    confidenceScore: draft.confidenceScore,
-    confidenceLabel: confidenceVerdictLabel(draft.confidenceVerdict),
+    confidenceScore: score,
+    confidenceLabel: draft.confidenceBreakdown.overall.label,
     warnings: [...draft.warnings],
     createdAt: new Date().toISOString(),
   }

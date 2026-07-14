@@ -41,6 +41,34 @@ export type MeasurementStatus =
 
 export type ConfidenceVerdict = 'reliable' | 'reference' | 'remeasure' | null
 
+export type ConfidenceLabel = '신뢰 가능' | '참고 가능' | '재측정 권장'
+
+/** Canvas-based MVP image quality metrics */
+export interface ImageQualityReport {
+  imageWidth: number
+  imageHeight: number
+  brightnessScore: number
+  contrastScore: number
+  sharpnessScore: number
+  overallImageQualityScore: number
+  warnings: string[]
+}
+
+/** Single confidence assessment with score / label / warnings */
+export interface ConfidenceAssessment {
+  score: number | null
+  label: ConfidenceLabel | null
+  warnings: string[]
+}
+
+/** Broken-down confidence for the result panel */
+export interface ConfidenceBreakdown {
+  imageQuality: ConfidenceAssessment
+  calibration: ConfidenceAssessment
+  measurement: ConfidenceAssessment
+  overall: ConfidenceAssessment
+}
+
 /** Computed output for the current (unsaved) draft measurement */
 export interface MeasurementResult {
   referenceLengthPx: number | null
@@ -49,9 +77,10 @@ export interface MeasurementResult {
   weldLengthMm: number | null
   mmPerPx: number | null
   pixelsPerMm: number | null
-  /** 0–100 score for MVP heuristic */
+  /** 0–100 overall confidence (same as confidenceBreakdown.overall.score) */
   confidenceScore: number | null
   confidenceVerdict: ConfidenceVerdict
+  confidenceBreakdown: ConfidenceBreakdown
   status: MeasurementStatus
   statusLabel: string
   warnings: string[]

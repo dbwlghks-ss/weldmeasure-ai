@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ImageUploader } from './components/ImageUploader'
 import { MeasurementCanvas } from './components/MeasurementCanvas'
 import { ModeSelector } from './components/ModeSelector'
+import { ReportPanel } from './components/ReportPanel'
 import { ResultPanel } from './components/ResultPanel'
 import { WeldResultTable } from './components/WeldResultTable'
 import {
@@ -9,6 +10,7 @@ import {
   createEmptyWeldPath,
   createInitialMeasurementState,
   type ImageNaturalSize,
+  type ImageQualityReport,
   type MeasurementMode,
   type Point2D,
 } from './types/measurement'
@@ -18,10 +20,14 @@ import {
   createSavedWeldResult,
   downloadWeldsCsv,
 } from './utils/geometry'
+import { analyzeImageQuality } from './utils/imageQuality'
 
 function App() {
   const [state, setState] = useState(createInitialMeasurementState)
   const [hint, setHint] = useState<string | null>(null)
+  const [imageQuality, setImageQuality] = useState<ImageQualityReport | null>(
+    null,
+  )
 
   useEffect(() => {
     return () => {
@@ -35,34 +41,59 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [hint])
 
-  const result = useMemo(
-    () =>
-      computeMeasurementResult(
-        state.referenceSegment,
-        state.weldPath,
-        state.knownLengthMm,
-        state.imageNaturalSize,
-        Boolean(state.imageUrl),
-      ),
-    [
-      state.referenceSegment,
-      state.weldPath,
-      state.knownLengthMm,
-      state.imageNaturalSize,
-      state.imageUrl,
-    ],
-  )
+  useEffect(() => {
+    if (!state.imageUrl) {
+      setImageQuality(null)
+      return
+    }
+
+    let cancelled = false
+    setImageQuality(null)
+    void analyzeImageQuality(state.imageUrl)
+      .then((report) => {
+        if (!cancelled) setImageQuality(report)
+      })
+      .catch(() => {
+        if (!cancelled) setImageQuality(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [state.imageUrl])
 
   const summary = useMemo(
     () => computeWeldSummaryStats(state.savedWelds),
     [state.savedWelds],
   )
 
+  const result = useMemo(
+    () =>
+      computeMeasurementResult(
+        state.referenceSegment,
+        state.weldPath,
+        state.knownLengthMm,
+        Boolean(state.imageUrl),
+        {
+          imageQuality,
+          savedAverageConfidence: summary.averageConfidence,
+        },
+      ),
+    [
+      state.referenceSegment,
+      state.weldPath,
+      state.knownLengthMm,
+      state.imageUrl,
+      imageQuality,
+      summary.averageConfidence,
+    ],
+  )
+
   const nextWeldLabel = `W${state.nextWeldNumber}`
   const canSave =
     result.mmPerPx !== null &&
     result.weldLengthMm !== null &&
-    result.confidenceScore !== null &&
+    result.confidenceBreakdown.measurement.score !== null &&
     state.weldPath.points.length >= 2
 
   const referenceCount =
@@ -92,6 +123,7 @@ function App() {
       if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl)
       return createInitialMeasurementState()
     })
+    setImageQuality(null)
     setHint(null)
   }
 
@@ -411,6 +443,19 @@ function App() {
               onDelete={handleDeleteWeld}
               onExportCsv={handleExportCsv}
             />
+
+            <ReportPanel
+              imageFileName={state.imageFileName}
+              imageNaturalSize={state.imageNaturalSize}
+              imageQuality={imageQuality}
+              knownLengthMm={state.knownLengthMm}
+              referenceLengthPx={result.referenceLengthPx}
+              mmPerPx={result.mmPerPx}
+              welds={state.savedWelds}
+              summary={summary}
+              draft={result}
+              onStatus={setHint}
+            />
           </section>
 
           <section className="flex min-w-0 flex-col gap-4">
@@ -428,6 +473,7 @@ function App() {
               knownLengthMm={state.knownLengthMm}
               onKnownLengthChange={handleKnownLengthChange}
               imageNaturalSize={state.imageNaturalSize}
+              imageQuality={imageQuality}
               result={result}
               weldPointCount={state.weldPath.points.length}
               nextWeldLabel={nextWeldLabel}
