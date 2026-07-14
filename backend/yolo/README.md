@@ -15,9 +15,14 @@ datasets/weld-seg/
 ├── labels/
 │   ├── train/
 │   └── val/
+├── metadata/
+│   ├── train/
+│   └── val/
 ├── data.yaml
 └── README.md
 ```
+
+`metadata/{train|val}` 에는 Frontend Dataset Builder ZIP의 JSON이 저장됩니다 (학습에 필수는 아님).
 
 `data.yaml` 예시:
 
@@ -61,6 +66,37 @@ Frontend Dataset Builder에서 export한 TXT/ZIP을 그대로 사용할 수 있�
 | 더 안정적인 성능 | 클래스 다양성과 배경 조건을 늘린 수십~수백 장 |
 
 소량 데이터로도 학습은 돌아가지만, 과적합·일반화 부족이 나기 쉽습니다.
+
+## Frontend ZIP → datasets/weld-seg import
+
+1. Frontend에서 AI 라벨링 후 **YOLO 샘플 ZIP**을 다운로드합니다.
+2. ZIP을 train 또는 val로 넣습니다.
+
+```bash
+python backend/yolo/import_sample.py --zip downloads/weld_001.zip --split train
+python backend/yolo/import_sample.py --zip downloads/weld_010.zip --split val --overwrite
+```
+
+옵션:
+
+| 인자 | 기본값 | 설명 |
+|------|--------|------|
+| `--zip` | (필수) | Dataset Builder에서 받은 ZIP 경로 |
+| `--split` | `train` | `train` 또는 `val` |
+| `--dataset` | `datasets/weld-seg` | 데이터셋 루트 |
+| `--overwrite` | off | 같은 파일명이 있으면 덮어쓰기 |
+
+3. 데이터셋 검증:
+
+```bash
+python backend/yolo/validate_dataset.py
+```
+
+4. 학습 (샘플이 충분히 모인 뒤):
+
+```bash
+python backend/yolo/train_yolo_seg.py --epochs 30 --imgsz 640 --batch 4
+```
 
 ## 학습 전 데이터셋 검증 (필수)
 
