@@ -7,7 +7,9 @@ import type {
   Point2D,
   ReferenceSegment,
   ScaleCalibration,
+  WeldMeasurementResult,
   WeldPath,
+  WeldSummaryStats,
 } from '../types/measurement'
 
 /** Euclidean distance between two points (pixels). */
@@ -318,4 +320,118 @@ export function computeMeasurementResult(
     statusLabel: label,
     warnings,
   }
+}
+
+/**
+ * Snapshot the current draft path into a saved weld result.
+ * Returns null when calibration or path is incomplete.
+ */
+export function createSavedWeldResult(input: {
+  weldPath: WeldPath
+  draft: MeasurementResult
+  weldNumber: number
+}): WeldMeasurementResult | null {
+  const { weldPath, draft, weldNumber } = input
+
+  if (
+    weldPath.points.length < 2 ||
+    draft.weldLengthPx === null ||
+    draft.weldLengthMm === null ||
+    draft.confidenceScore === null ||
+    draft.confidenceVerdict === null
+  ) {
+    return null
+  }
+
+  const label = `W${weldNumber}`
+
+  return {
+    id: crypto.randomUUID(),
+    label,
+    name: label,
+    points: weldPath.points.map((p) => ({ ...p })),
+    pixelLength: draft.weldLengthPx,
+    actualLengthMm: draft.weldLengthMm,
+    confidenceScore: draft.confidenceScore,
+    confidenceLabel: confidenceVerdictLabel(draft.confidenceVerdict),
+    warnings: [...draft.warnings],
+    createdAt: new Date().toISOString(),
+  }
+}
+
+export function computeWeldSummaryStats(
+  welds: WeldMeasurementResult[],
+): WeldSummaryStats {
+  if (welds.length === 0) {
+    return {
+      count: 0,
+      averageLengthMm: null,
+      minLengthMm: null,
+      maxLengthMm: null,
+      averageConfidence: null,
+      remeasureCount: 0,
+    }
+  }
+
+  const lengths = welds.map((w) => w.actualLengthMm)
+  const scores = welds.map((w) => w.confidenceScore)
+  const sumLength = lengths.reduce((a, b) => a + b, 0)
+  const sumScore = scores.reduce((a, b) => a + b, 0)
+
+  return {
+    count: welds.length,
+    averageLengthMm: sumLength / welds.length,
+    minLengthMm: Math.min(...lengths),
+    maxLengthMm: Math.max(...lengths),
+    averageConfidence: sumScore / welds.length,
+    remeasureCount: welds.filter((w) => w.confidenceScore < 70).length,
+  }
+}
+
+function escapeCsvCell(value: string | number): string {
+  const text = String(value)
+  if (/[",\n\r]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`
+  }
+  return text
+}
+
+/** Build CSV text for saved weld results. */
+export function buildWeldsCsv(welds: WeldMeasurementResult[]): string {
+  const header = [
+    'Weld ID',
+    'Length(mm)',
+    'Pixel Length(px)',
+    'Confidence Score',
+    'Confidence Label',
+    'Warnings',
+  ].join(',')
+
+  const rows = welds.map((weld) =>
+    [
+      escapeCsvCell(weld.label),
+      escapeCsvCell(weld.actualLengthMm.toFixed(4)),
+      escapeCsvCell(weld.pixelLength.toFixed(2)),
+      escapeCsvCell(weld.confidenceScore),
+      escapeCsvCell(weld.confidenceLabel),
+      escapeCsvCell(weld.warnings.join(' | ')),
+    ].join(','),
+  )
+
+  return [header, ...rows].join('\n')
+}
+
+/** Trigger a browser download of the CSV file. */
+export function downloadWeldsCsv(
+  welds: WeldMeasurementResult[],
+  filename = 'weldmeasure-results.csv',
+): void {
+  const csv = buildWeldsCsv(welds)
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
 }

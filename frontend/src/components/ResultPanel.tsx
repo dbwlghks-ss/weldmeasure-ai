@@ -11,6 +11,9 @@ interface ResultPanelProps {
   imageNaturalSize: ImageNaturalSize | null
   result: MeasurementResult
   weldPointCount: number
+  nextWeldLabel: string
+  canSave: boolean
+  onSave: () => void
 }
 
 function formatMm(value: number | null): string {
@@ -72,6 +75,9 @@ export function ResultPanel({
   imageNaturalSize,
   result,
   weldPointCount,
+  nextWeldLabel,
+  canSave,
+  onSave,
 }: ResultPanelProps) {
   const resolution = imageNaturalSize
     ? `${imageNaturalSize.width} × ${imageNaturalSize.height} px`
@@ -104,12 +110,13 @@ export function ResultPanel({
           />
         </label>
         <p className="mt-2 text-xs leading-relaxed text-slate-500">
-          CAD 도면 치수 또는 직접 측정한 기준 길이를 입력하세요.
+          CAD 도면 치수 또는 직접 측정한 기준 길이를 입력하세요. 캘리브레이션은
+          여러 용접부 저장에 재사용됩니다.
         </p>
       </div>
 
       <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-        <p className="text-sm font-semibold text-slate-800">측정 정보</p>
+        <p className="text-sm font-semibold text-slate-800">현재 측정 (초안)</p>
         <dl className="mt-3 space-y-2 text-sm">
           <Row label="이미지 해상도" value={resolution} />
           <Row label="기준선 픽셀 길이" value={formatPx(result.referenceLengthPx)} />
@@ -122,8 +129,24 @@ export function ResultPanel({
             value={formatMm(result.weldLengthMm)}
             emphasize
           />
+          <Row label="다음 저장 ID" value={nextWeldLabel} />
         </dl>
       </div>
+
+      <button
+        type="button"
+        disabled={!canSave}
+        onClick={onSave}
+        className="w-full rounded-md bg-blue-700 px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+      >
+        측정 결과 저장 ({nextWeldLabel})
+      </button>
+      {!canSave && (
+        <p className="-mt-2 text-[11px] leading-relaxed text-slate-500">
+          기준 캘리브레이션이 완료되고 용접 경로 점이 2개 이상일 때 저장할 수
+          있습니다.
+        </p>
+      )}
 
       <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
         <p className="text-sm font-semibold text-slate-800">측정 상태</p>
@@ -142,7 +165,7 @@ export function ResultPanel({
       </div>
 
       <div className="rounded-md border border-slate-200 bg-[linear-gradient(135deg,#f8fafc_0%,#e2e8f0_100%)] p-3">
-        <p className="text-sm font-semibold text-slate-800">신뢰도</p>
+        <p className="text-sm font-semibold text-slate-800">현재 경로 신뢰도</p>
         <div className="mt-3 flex items-end justify-between gap-3">
           <div>
             <p className="font-[family-name:var(--font-display)] text-3xl font-semibold tracking-tight text-slate-900">

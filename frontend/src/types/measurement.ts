@@ -16,7 +16,7 @@ export interface ReferenceSegment {
   knownLengthMm: number
 }
 
-/** Ordered polyline representing a weld path */
+/** Ordered polyline representing a weld path (draft / in-progress) */
 export interface WeldPath {
   id: string
   points: Point2D[]
@@ -41,7 +41,7 @@ export type MeasurementStatus =
 
 export type ConfidenceVerdict = 'reliable' | 'reference' | 'remeasure' | null
 
-/** Computed measurement output shown in the result panel */
+/** Computed output for the current (unsaved) draft measurement */
 export interface MeasurementResult {
   referenceLengthPx: number | null
   referenceLengthMm: number | null
@@ -55,6 +55,34 @@ export interface MeasurementResult {
   status: MeasurementStatus
   statusLabel: string
   warnings: string[]
+}
+
+/**
+ * A saved weld measurement on the current image.
+ * Distinct from the in-progress draft `weldPath`.
+ */
+export interface WeldMeasurementResult {
+  id: string
+  /** Auto-assigned display id, e.g. W1, W2, W3 */
+  label: string
+  name: string
+  points: Point2D[]
+  pixelLength: number
+  actualLengthMm: number
+  confidenceScore: number
+  confidenceLabel: string
+  warnings: string[]
+  createdAt: string
+}
+
+/** Aggregate stats over saved weld results */
+export interface WeldSummaryStats {
+  count: number
+  averageLengthMm: number | null
+  minLengthMm: number | null
+  maxLengthMm: number | null
+  averageConfidence: number | null
+  remeasureCount: number
 }
 
 /** Natural dimensions of the uploaded source image */
@@ -83,7 +111,12 @@ export interface MeasurementState {
   mode: MeasurementMode
   knownLengthMm: number
   referenceSegment: ReferenceSegment
+  /** Current draft weld path being measured */
   weldPath: WeldPath
+  /** Persistently saved weld measurements on this image */
+  savedWelds: WeldMeasurementResult[]
+  /** Next weld number to assign (W1, W2, …); only increments on save */
+  nextWeldNumber: number
 }
 
 export const createEmptyReferenceSegment = (
@@ -108,4 +141,6 @@ export const createInitialMeasurementState = (): MeasurementState => ({
   knownLengthMm: 0,
   referenceSegment: createEmptyReferenceSegment(),
   weldPath: createEmptyWeldPath(),
+  savedWelds: [],
+  nextWeldNumber: 1,
 })

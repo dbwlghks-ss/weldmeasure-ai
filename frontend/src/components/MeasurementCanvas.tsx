@@ -4,6 +4,7 @@ import type {
   MeasurementMode,
   Point2D,
   ReferenceSegment,
+  WeldMeasurementResult,
   WeldPath,
 } from '../types/measurement'
 import {
@@ -12,8 +13,10 @@ import {
 } from '../utils/geometry'
 
 const REFERENCE_COLOR = '#2563eb'
-const WELD_COLOR = '#f59e0b'
-const WELD_STROKE = '#ea580c'
+const DRAFT_POINT = '#f59e0b'
+const DRAFT_STROKE = '#ea580c'
+const SAVED_STROKE = 'rgba(251, 191, 36, 0.45)'
+const SAVED_POINT = 'rgba(251, 191, 36, 0.55)'
 
 interface MeasurementCanvasProps {
   imageUrl: string | null
@@ -21,6 +24,7 @@ interface MeasurementCanvasProps {
   mode: MeasurementMode
   referenceSegment: ReferenceSegment
   weldPath: WeldPath
+  savedWelds: WeldMeasurementResult[]
   weldLengthMm: number | null
   weldLengthPx: number | null
   onImageLoad: (size: ImageNaturalSize) => void
@@ -33,6 +37,7 @@ export function MeasurementCanvas({
   mode,
   referenceSegment,
   weldPath,
+  savedWelds,
   weldLengthMm,
   weldLengthPx,
   onImageLoad,
@@ -94,7 +99,6 @@ export function MeasurementCanvas({
       containerSize.height,
     )
 
-    // Internal buffer = natural image pixels; CSS size = contain-fit display.
     canvas.width = imageNaturalSize.width
     canvas.height = imageNaturalSize.height
     canvas.style.width = `${layout.displayWidth}px`
@@ -106,95 +110,146 @@ export function MeasurementCanvas({
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
 
-    // Stroke widths stay roughly constant on screen across zoom levels.
-    const lineWidth = Math.max(2, 2 / layout.scale)
-    const pointRadius = Math.max(3.5, 5 / layout.scale)
+    const draftLineWidth = Math.max(2.5, 2.8 / layout.scale)
+    const savedLineWidth = Math.max(1.5, 1.6 / layout.scale)
+    const draftPointRadius = Math.max(3.5, 5 / layout.scale)
+    const savedPointRadius = Math.max(2.5, 3.5 / layout.scale)
     const fontSize = Math.max(11, 13 / layout.scale)
 
-    const drawPoint = (point: Point2D, color: string, label: string) => {
+    const drawPoint = (
+      point: Point2D,
+      color: string,
+      label: string | null,
+      radius: number,
+    ) => {
       ctx.beginPath()
-      ctx.arc(point.x, point.y, pointRadius, 0, Math.PI * 2)
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
       ctx.fillStyle = color
       ctx.fill()
-      ctx.lineWidth = Math.max(1, pointRadius * 0.35)
+      ctx.lineWidth = Math.max(1, radius * 0.35)
       ctx.strokeStyle = '#ffffff'
       ctx.stroke()
+
+      if (!label) return
 
       ctx.font = `600 ${fontSize}px IBM Plex Sans, sans-serif`
       ctx.lineWidth = Math.max(2, fontSize * 0.2)
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)'
       ctx.fillStyle = '#ffffff'
-      const labelX = point.x + pointRadius + 4 / layout.scale
-      const labelY = point.y - pointRadius - 2 / layout.scale
+      const labelX = point.x + radius + 4 / layout.scale
+      const labelY = point.y - radius - 2 / layout.scale
       ctx.strokeText(label, labelX, labelY)
       ctx.fillText(label, labelX, labelY)
     }
 
-    const drawLine = (a: Point2D, b: Point2D, color: string, dashed = false) => {
+    const drawPolyline = (
+      points: Point2D[],
+      color: string,
+      width: number,
+    ) => {
+      if (points.length < 2) return
       ctx.beginPath()
-      ctx.moveTo(a.x, a.y)
-      ctx.lineTo(b.x, b.y)
+      ctx.moveTo(points[0].x, points[0].y)
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i].x, points[i].y)
+      }
       ctx.strokeStyle = color
-      ctx.lineWidth = lineWidth
-      ctx.setLineDash(dashed ? [8 / layout.scale, 6 / layout.scale] : [])
+      ctx.lineWidth = width
+      ctx.lineJoin = 'round'
+      ctx.lineCap = 'round'
       ctx.stroke()
-      ctx.setLineDash([])
+    }
+
+    const pathMidpoint = (points: Point2D[]): Point2D | null => {
+      if (points.length === 0) return null
+      if (points.length === 1) return points[0]
+      const midIndex = Math.floor((points.length - 1) / 2)
+      const a = points[midIndex]
+      const b = points[Math.min(midIndex + 1, points.length - 1)]
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+    }
+
+    // Saved welds (faded) first, so draft draws on top.
+    for (const weld of savedWelds) {
+      drawPolyline(weld.points, SAVED_STROKE, savedLineWidth)
+      weld.points.forEach((point) => {
+        drawPoint(point, SAVED_POINT, null, savedPointRadius)
+      })
+      const mid = pathMidpoint(weld.points)
+      if (mid) {
+        ctx.font = `600 ${fontSize}px IBM Plex Sans, sans-serif`
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.9)'
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)'
+        ctx.lineWidth = Math.max(2, fontSize * 0.18)
+        ctx.strokeText(weld.label, mid.x + 6 / layout.scale, mid.y - 6 / layout.scale)
+        ctx.fillText(weld.label, mid.x + 6 / layout.scale, mid.y - 6 / layout.scale)
+      }
     }
 
     if (referenceSegment.start && referenceSegment.end) {
-      drawLine(referenceSegment.start, referenceSegment.end, REFERENCE_COLOR)
-    } else if (referenceSegment.start) {
-      // Preview marker only until B is placed
+      drawPolyline(
+        [referenceSegment.start, referenceSegment.end],
+        REFERENCE_COLOR,
+        Math.max(2, 2 / layout.scale),
+      )
     }
-
     if (referenceSegment.start) {
-      drawPoint(referenceSegment.start, REFERENCE_COLOR, 'A')
+      drawPoint(referenceSegment.start, REFERENCE_COLOR, 'A', draftPointRadius)
     }
     if (referenceSegment.end) {
-      drawPoint(referenceSegment.end, REFERENCE_COLOR, 'B')
+      drawPoint(referenceSegment.end, REFERENCE_COLOR, 'B', draftPointRadius)
     }
 
+    // Current draft weld — emphasized
     if (weldPath.points.length > 0) {
-      for (let i = 1; i < weldPath.points.length; i += 1) {
-        drawLine(weldPath.points[i - 1], weldPath.points[i], WELD_STROKE)
-      }
+      drawPolyline(weldPath.points, DRAFT_STROKE, draftLineWidth)
       weldPath.points.forEach((point, index) => {
-        drawPoint(point, WELD_COLOR, `W${index + 1}`)
+        drawPoint(point, DRAFT_POINT, `P${index + 1}`, draftPointRadius)
       })
     }
 
-    // Length badge near the weld path midpoint
-    if (weldPath.points.length >= 2 && (weldLengthMm !== null || weldLengthPx !== null)) {
-      const midIndex = Math.floor((weldPath.points.length - 1) / 2)
-      const a = weldPath.points[midIndex]
-      const b = weldPath.points[Math.min(midIndex + 1, weldPath.points.length - 1)]
-      const anchor = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-      const label =
-        weldLengthMm !== null
-          ? `${weldLengthMm.toFixed(2)} mm`
-          : `${(weldLengthPx ?? 0).toFixed(1)} px`
+    if (
+      weldPath.points.length >= 2 &&
+      (weldLengthMm !== null || weldLengthPx !== null)
+    ) {
+      const anchor = pathMidpoint(weldPath.points)
+      if (anchor) {
+        const label =
+          weldLengthMm !== null
+            ? `${weldLengthMm.toFixed(2)} mm`
+            : `${(weldLengthPx ?? 0).toFixed(1)} px`
 
-      ctx.font = `700 ${Math.max(12, 14 / layout.scale)}px Sora, sans-serif`
-      const paddingX = 8 / layout.scale
-      const paddingY = 5 / layout.scale
-      const textWidth = ctx.measureText(label).width
-      const boxW = textWidth + paddingX * 2
-      const boxH = Math.max(12, 14 / layout.scale) + paddingY * 2
+        ctx.font = `700 ${Math.max(12, 14 / layout.scale)}px Sora, sans-serif`
+        const paddingX = 8 / layout.scale
+        const paddingY = 5 / layout.scale
+        const textWidth = ctx.measureText(label).width
+        const boxW = textWidth + paddingX * 2
+        const boxH = Math.max(12, 14 / layout.scale) + paddingY * 2
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)'
-      ctx.fillRect(anchor.x - boxW / 2, anchor.y - boxH - 6 / layout.scale, boxW, boxH)
-      ctx.fillStyle = '#fde68a'
-      ctx.fillText(
-        label,
-        anchor.x - textWidth / 2,
-        anchor.y - boxH / 2 - 6 / layout.scale + Math.max(12, 14 / layout.scale) * 0.35,
-      )
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)'
+        ctx.fillRect(
+          anchor.x - boxW / 2,
+          anchor.y - boxH - 6 / layout.scale,
+          boxW,
+          boxH,
+        )
+        ctx.fillStyle = '#fde68a'
+        ctx.fillText(
+          label,
+          anchor.x - textWidth / 2,
+          anchor.y -
+            boxH / 2 -
+            6 / layout.scale +
+            Math.max(12, 14 / layout.scale) * 0.35,
+        )
+      }
     }
   }, [
     containerSize,
     imageNaturalSize,
     referenceSegment,
     weldPath,
+    savedWelds,
     weldLengthMm,
     weldLengthPx,
   ])
@@ -217,7 +272,7 @@ export function MeasurementCanvas({
           </p>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500">
             이미지를 업로드하면 비율을 유지한 채 표시됩니다. 기준 구간(A–B)과
-            용접 경로(W1…)를 클릭으로 지정하세요.
+            여러 용접 경로(W1, W2…)를 측정·저장할 수 있습니다.
           </p>
         </div>
       </div>
@@ -228,10 +283,12 @@ export function MeasurementCanvas({
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/95 shadow-sm">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
         <p className="text-xs font-medium tracking-wide text-slate-300">
-          {mode === 'reference' ? '기준 구간 선택 중 (A → B)' : '용접 경로 측정 중'}
+          {mode === 'reference'
+            ? '기준 구간 선택 중 (A → B)'
+            : '용접 경로 측정 중 (강조) · 저장본은 옅은 표시'}
         </p>
         <p className="text-[11px] text-slate-500">
-          contain 표시 · 클릭 좌표 = 이미지 픽셀
+          저장 {savedWelds.length}개 · contain · 픽셀 좌표
         </p>
       </div>
       <div

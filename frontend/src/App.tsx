@@ -3,6 +3,7 @@ import { ImageUploader } from './components/ImageUploader'
 import { MeasurementCanvas } from './components/MeasurementCanvas'
 import { ModeSelector } from './components/ModeSelector'
 import { ResultPanel } from './components/ResultPanel'
+import { WeldResultTable } from './components/WeldResultTable'
 import {
   createEmptyReferenceSegment,
   createEmptyWeldPath,
@@ -11,7 +12,12 @@ import {
   type MeasurementMode,
   type Point2D,
 } from './types/measurement'
-import { computeMeasurementResult } from './utils/geometry'
+import {
+  computeMeasurementResult,
+  computeWeldSummaryStats,
+  createSavedWeldResult,
+  downloadWeldsCsv,
+} from './utils/geometry'
 
 function App() {
   const [state, setState] = useState(createInitialMeasurementState)
@@ -25,7 +31,7 @@ function App() {
 
   useEffect(() => {
     if (!hint) return
-    const timer = window.setTimeout(() => setHint(null), 2800)
+    const timer = window.setTimeout(() => setHint(null), 3200)
     return () => window.clearTimeout(timer)
   }, [hint])
 
@@ -46,6 +52,18 @@ function App() {
       state.imageUrl,
     ],
   )
+
+  const summary = useMemo(
+    () => computeWeldSummaryStats(state.savedWelds),
+    [state.savedWelds],
+  )
+
+  const nextWeldLabel = `W${state.nextWeldNumber}`
+  const canSave =
+    result.mmPerPx !== null &&
+    result.weldLengthMm !== null &&
+    result.confidenceScore !== null &&
+    state.weldPath.points.length >= 2
 
   const referenceCount =
     Number(Boolean(state.referenceSegment.start)) +
@@ -82,7 +100,7 @@ function App() {
     setHint(
       mode === 'reference'
         ? '기준 구간 모드: A, B 두 점을 클릭하세요.'
-        : '용접 경로 모드: 경로를 따라 점을 연속으로 찍으세요.',
+        : '용접 경로 모드: 경로를 따라 점을 찍은 뒤 저장하세요.',
     )
   }
 
@@ -142,7 +160,45 @@ function App() {
         points: [...prev.weldPath.points, point],
       },
     }))
-    setHint(`용접 경로 점 W${nextIndex} 추가됨`)
+    setHint(`현재 경로 점 P${nextIndex} 추가됨`)
+  }
+
+  const handleSaveWeld = () => {
+    const saved = createSavedWeldResult({
+      weldPath: state.weldPath,
+      draft: result,
+      weldNumber: state.nextWeldNumber,
+    })
+
+    if (!saved) {
+      setHint('저장할 수 없습니다. 기준 설정과 용접 경로를 확인하세요.')
+      return
+    }
+
+    setState((prev) => ({
+      ...prev,
+      savedWelds: [...prev.savedWelds, saved],
+      nextWeldNumber: prev.nextWeldNumber + 1,
+      weldPath: createEmptyWeldPath(),
+      mode: 'weld',
+    }))
+    setHint(
+      `${saved.label} 저장 완료 (${saved.actualLengthMm.toFixed(2)} mm). 다음 용접부를 측정하세요.`,
+    )
+  }
+
+  const handleDeleteWeld = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      savedWelds: prev.savedWelds.filter((w) => w.id !== id),
+    }))
+    setHint('저장된 용접부가 삭제되었습니다.')
+  }
+
+  const handleExportCsv = () => {
+    if (state.savedWelds.length === 0) return
+    downloadWeldsCsv(state.savedWelds)
+    setHint('weldmeasure-results.csv 다운로드를 시작했습니다.')
   }
 
   const handleResetReference = () => {
@@ -150,7 +206,7 @@ function App() {
       ...prev,
       referenceSegment: createEmptyReferenceSegment(prev.knownLengthMm),
     }))
-    setHint('기준점이 초기화되었습니다.')
+    setHint('기준점이 초기화되었습니다. (저장된 용접부는 유지)')
   }
 
   const handleResetWeld = () => {
@@ -158,7 +214,7 @@ function App() {
       ...prev,
       weldPath: createEmptyWeldPath(),
     }))
-    setHint('용접 경로가 초기화되었습니다.')
+    setHint('현재 용접 경로(초안)가 초기화되었습니다.')
   }
 
   const handleUndoLastPoint = () => {
@@ -189,7 +245,7 @@ function App() {
         points: prev.weldPath.points.slice(0, -1),
       },
     }))
-    setHint('마지막 용접 경로 점을 되돌렸습니다.')
+    setHint('마지막 경로 점을 되돌렸습니다.')
   }
 
   const handleResetAll = () => {
@@ -199,8 +255,12 @@ function App() {
       knownLengthMm: 0,
       referenceSegment: createEmptyReferenceSegment(0),
       weldPath: createEmptyWeldPath(),
+      savedWelds: [],
+      nextWeldNumber: 1,
     }))
-    setHint('측정 데이터가 전체 초기화되었습니다.')
+    setHint(
+      '전체 초기화: 기준·현재 경로·저장된 용접부 결과가 모두 지워졌습니다.',
+    )
   }
 
   const controlsDisabled = !state.imageUrl
@@ -217,7 +277,7 @@ function App() {
               WeldMeasure AI
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-              CAD 기준 치수 기반 용접 길이 측정 보조 툴
+              CAD 기준 치수 기반 용접 길이 측정 보조 툴 · 다중 용접부 저장
             </p>
           </div>
           <div className="inline-flex items-center gap-2 self-start rounded-md border border-blue-800/20 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 sm:self-auto">
@@ -230,31 +290,35 @@ function App() {
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
             사용 순서
           </p>
-          <ol className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-5">
+          <ol className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-6">
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">1.</span> 제품 사진을
-              업로드합니다.
+              <span className="font-semibold text-blue-700">1.</span> 제품 사진
+              업로드
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">2.</span> CAD 치수를
-              아는 기준 구간 양 끝점(A–B)을 선택합니다.
+              <span className="font-semibold text-blue-700">2.</span> 기준 구간
+              A–B 선택
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">3.</span> 실제 기준
-              길이를 mm로 입력합니다.
+              <span className="font-semibold text-blue-700">3.</span> 기준 길이
+              (mm) 입력
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">4.</span> 용접 경로를
-              따라 점을 찍습니다.
+              <span className="font-semibold text-blue-700">4.</span> 용접 경로
+              측정
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">5.</span> 측정 길이와
-              신뢰도를 확인합니다.
+              <span className="font-semibold text-blue-700">5.</span> 결과 저장
+              (W1, W2…)
+            </li>
+            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+              <span className="font-semibold text-blue-700">6.</span> 반복 측정 /
+              CSV 내보내기
             </li>
           </ol>
         </div>
 
-        <main className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,0.9fr)]">
+        <main className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(300px,0.95fr)]">
           <section className="flex min-w-0 flex-col gap-4">
             <div className="rounded-lg border border-slate-200 bg-white/80 p-4 shadow-sm backdrop-blur">
               <ImageUploader
@@ -266,6 +330,14 @@ function App() {
 
             <div className="rounded-lg border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur">
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!canSave}
+                  onClick={handleSaveWeld}
+                  className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                >
+                  측정 결과 저장 ({nextWeldLabel})
+                </button>
                 <button
                   type="button"
                   disabled={controlsDisabled}
@@ -294,11 +366,15 @@ function App() {
                   type="button"
                   disabled={controlsDisabled}
                   onClick={handleResetAll}
+                  title="기준·현재 경로·저장된 용접부를 모두 초기화합니다"
                   className="rounded-md border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   전체 초기화
                 </button>
               </div>
+              <p className="mt-2 text-[11px] text-slate-500">
+                전체 초기화는 저장된 용접부(W1, W2…) 결과도 함께 삭제합니다.
+              </p>
               {hint && (
                 <p className="mt-2 text-xs text-blue-800" role="status">
                   {hint}
@@ -322,10 +398,18 @@ function App() {
               mode={state.mode}
               referenceSegment={state.referenceSegment}
               weldPath={state.weldPath}
+              savedWelds={state.savedWelds}
               weldLengthMm={result.weldLengthMm}
               weldLengthPx={result.weldLengthPx}
               onImageLoad={handleImageLoad}
               onPoint={handlePoint}
+            />
+
+            <WeldResultTable
+              welds={state.savedWelds}
+              summary={summary}
+              onDelete={handleDeleteWeld}
+              onExportCsv={handleExportCsv}
             />
           </section>
 
@@ -346,6 +430,9 @@ function App() {
               imageNaturalSize={state.imageNaturalSize}
               result={result}
               weldPointCount={state.weldPath.points.length}
+              nextWeldLabel={nextWeldLabel}
+              canSave={canSave}
+              onSave={handleSaveWeld}
             />
           </section>
         </main>
@@ -353,7 +440,7 @@ function App() {
         <footer className="mt-6 flex flex-col gap-2 border-t border-slate-200/80 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <p>현재 개발 단계: Manual Measurement MVP · AI / Backend 미연동</p>
           <p className="font-medium text-slate-600">
-            기준선(파랑 A–B) · 용접 경로(주황 W1…) · 결과/신뢰도 확인
+            캘리브레이션 유지 · W1/W2… 다중 저장 · CSV 내보내기
           </p>
         </footer>
       </div>
