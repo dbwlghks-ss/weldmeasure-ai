@@ -62,3 +62,39 @@ export interface BackendRequestResult<T> {
   data?: T
   error?: string
 }
+
+export interface BackendRoi {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type BackendConfidenceLabel = '신뢰 가능' | '참고 가능' | '재측정 권장'
+
+/** Response from POST /analyze-weld-roi */
+export interface BackendWeldRoiResponse {
+  status: string
+  processing_status: string
+  engine?: string
+  roi: BackendRoi
+  mask_quality_score: number
+  estimated_pixel_length: number
+  estimated_length_mm: number | null
+  confidence_score: number
+  confidence_label: BackendConfidenceLabel
+  warnings: string[]
+  message: string
+  overlay_image_base64: string | null
+  /** Extension hook for future “save as W#” flow */
+  savable_preview?: {
+    suggested_label?: string
+    pixel_length?: number
+    actual_length_mm?: number | null
+    confidence_score?: number
+    confidence_label?: string
+    source?: string
+    ready_to_save?: boolean
+    note?: string
+  } | null
+}

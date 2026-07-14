@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import type {
   ImageNaturalSize,
+  ImageRoi,
   MeasurementMode,
   Point2D,
   ReferenceSegment,
@@ -17,6 +24,20 @@ const DRAFT_POINT = '#f59e0b'
 const DRAFT_STROKE = '#ea580c'
 const SAVED_STROKE = 'rgba(251, 191, 36, 0.45)'
 const SAVED_POINT = 'rgba(251, 191, 36, 0.55)'
+const ROI_STROKE = '#16a34a'
+const ROI_FILL = 'rgba(22, 163, 74, 0.12)'
+const ROI_PREVIEW = '#7c3aed'
+
+function pointsToRoi(a: Point2D, b: Point2D): ImageRoi {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  return {
+    x,
+    y,
+    width: Math.abs(b.x - a.x),
+    height: Math.abs(b.y - a.y),
+  }
+}
 
 interface MeasurementCanvasProps {
   imageUrl: string | null
@@ -25,10 +46,12 @@ interface MeasurementCanvasProps {
   referenceSegment: ReferenceSegment
   weldPath: WeldPath
   savedWelds: WeldMeasurementResult[]
+  roi: ImageRoi | null
   weldLengthMm: number | null
   weldLengthPx: number | null
   onImageLoad: (size: ImageNaturalSize) => void
   onPoint: (point: Point2D) => void
+  onRoiChange: (roi: ImageRoi | null) => void
 }
 
 export function MeasurementCanvas({
@@ -38,15 +61,24 @@ export function MeasurementCanvas({
   referenceSegment,
   weldPath,
   savedWelds,
+  roi,
   weldLengthMm,
   weldLengthPx,
   onImageLoad,
   onPoint,
+  onRoiChange,
 }: MeasurementCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
+
+  const dragStartRef = useRef<Point2D | null>(null)
+  const draggingRef = useRef(false)
+  const movedRef = useRef(false)
+  const clickCornerRef = useRef<Point2D | null>(null)
+  const [roiPreview, setRoiPreview] = useState<ImageRoi | null>(null)
+  const [pendingCorner, setPendingCorner] = useState<Point2D | null>(null)
 
   useEffect(() => {
     const el = containerRef.current
@@ -86,6 +118,18 @@ export function MeasurementCanvas({
       image.onload = null
     }
   }, [imageUrl, onImageLoad])
+
+  useEffect(() => {
+    // Reset ROI interaction helpers when leaving ROI mode.
+    if (mode !== 'roi') {
+      dragStartRef.current = null
+      draggingRef.current = false
+      movedRef.current = false
+      clickCornerRef.current = null
+      setRoiPreview(null)
+      setPendingCorner(null)
+    }
+  }, [mode])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -160,6 +204,21 @@ export function MeasurementCanvas({
       ctx.stroke()
     }
 
+    const drawRoiBox = (box: ImageRoi, stroke: string, dashed = false) => {
+      ctx.save()
+      ctx.fillStyle = ROI_FILL
+      ctx.fillRect(box.x, box.y, box.width, box.height)
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = Math.max(2, 2.5 / layout.scale)
+      ctx.setLineDash(dashed ? [8 / layout.scale, 6 / layout.scale] : [])
+      ctx.strokeRect(box.x, box.y, box.width, box.height)
+      ctx.setLineDash([])
+      ctx.font = `600 ${fontSize}px IBM Plex Sans, sans-serif`
+      ctx.fillStyle = stroke
+      ctx.fillText('ROI', box.x + 6 / layout.scale, box.y + fontSize + 4 / layout.scale)
+      ctx.restore()
+    }
+
     const pathMidpoint = (points: Point2D[]): Point2D | null => {
       if (points.length === 0) return null
       if (points.length === 1) return points[0]
@@ -169,7 +228,6 @@ export function MeasurementCanvas({
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     }
 
-    // Saved welds (faded) first, so draft draws on top.
     for (const weld of savedWelds) {
       drawPolyline(weld.points, SAVED_STROKE, savedLineWidth)
       weld.points.forEach((point) => {
@@ -200,12 +258,21 @@ export function MeasurementCanvas({
       drawPoint(referenceSegment.end, REFERENCE_COLOR, 'B', draftPointRadius)
     }
 
-    // Current draft weld — emphasized
     if (weldPath.points.length > 0) {
       drawPolyline(weldPath.points, DRAFT_STROKE, draftLineWidth)
       weldPath.points.forEach((point, index) => {
         drawPoint(point, DRAFT_POINT, `P${index + 1}`, draftPointRadius)
       })
+    }
+
+    if (roi) {
+      drawRoiBox(roi, ROI_STROKE, false)
+    }
+    if (roiPreview) {
+      drawRoiBox(roiPreview, ROI_PREVIEW, true)
+    }
+    if (pendingCorner) {
+      drawPoint(pendingCorner, ROI_PREVIEW, 'ROI1', draftPointRadius)
     }
 
     if (
@@ -250,15 +317,87 @@ export function MeasurementCanvas({
     referenceSegment,
     weldPath,
     savedWelds,
+    roi,
+    roiPreview,
+    pendingCorner,
     weldLengthMm,
     weldLengthPx,
   ])
 
-  const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
+  const readPoint = (
+    event: ReactMouseEvent<HTMLCanvasElement> | ReactPointerEvent<HTMLCanvasElement>,
+  ): Point2D | null => {
     const canvas = canvasRef.current
-    if (!canvas || !imageNaturalSize || !imageUrl) return
+    if (!canvas || !imageNaturalSize || !imageUrl) return null
+    return canvasEventToImagePoint(event, canvas)
+  }
 
-    const point = canvasEventToImagePoint(event, canvas)
+  const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (mode !== 'roi') return
+    const point = readPoint(event)
+    if (!point) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragStartRef.current = point
+    draggingRef.current = true
+    movedRef.current = false
+    setRoiPreview({ x: point.x, y: point.y, width: 0, height: 0 })
+  }
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (mode !== 'roi' || !draggingRef.current || !dragStartRef.current) return
+    const point = readPoint(event)
+    if (!point) return
+    const draft = pointsToRoi(dragStartRef.current, point)
+    if (draft.width > 3 || draft.height > 3) {
+      movedRef.current = true
+    }
+    setRoiPreview(draft)
+  }
+
+  const finishRoi = (box: ImageRoi) => {
+    if (box.width < 4 || box.height < 4) return
+    onRoiChange({
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    })
+    setPendingCorner(null)
+    clickCornerRef.current = null
+    setRoiPreview(null)
+  }
+
+  const handlePointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (mode !== 'roi') return
+    const point = readPoint(event)
+    const start = dragStartRef.current
+    draggingRef.current = false
+    dragStartRef.current = null
+
+    if (!point || !start) {
+      setRoiPreview(null)
+      return
+    }
+
+    if (movedRef.current) {
+      finishRoi(pointsToRoi(start, point))
+      return
+    }
+
+    // Tap / two-click corner selection
+    setRoiPreview(null)
+    if (!clickCornerRef.current) {
+      clickCornerRef.current = point
+      setPendingCorner(point)
+      return
+    }
+
+    finishRoi(pointsToRoi(clickCornerRef.current, point))
+  }
+
+  const handleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (mode === 'roi') return
+    const point = readPoint(event)
     if (!point) return
     onPoint(point)
   }
@@ -271,21 +410,26 @@ export function MeasurementCanvas({
             측정 캔버스
           </p>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500">
-            이미지를 업로드하면 비율을 유지한 채 표시됩니다. 기준 구간(A–B)과
-            여러 용접 경로(W1, W2…)를 측정·저장할 수 있습니다.
+            이미지를 업로드하면 비율을 유지한 채 표시됩니다. 기준 구간, 용접
+            경로, ROI를 지정할 수 있습니다.
           </p>
         </div>
       </div>
     )
   }
 
+  const modeLabel =
+    mode === 'reference'
+      ? '기준 구간 선택 중 (A → B)'
+      : mode === 'weld'
+        ? '용접 경로 측정 중 (강조) · 저장본은 옅은 표시'
+        : 'ROI 영역 선택 중 · 드래그 또는 두 점 클릭'
+
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/95 shadow-sm">
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
         <p className="text-xs font-medium tracking-wide text-slate-300">
-          {mode === 'reference'
-            ? '기준 구간 선택 중 (A → B)'
-            : '용접 경로 측정 중 (강조) · 저장본은 옅은 표시'}
+          {modeLabel}
         </p>
         <p className="text-[11px] text-slate-500">
           저장 {savedWelds.length}개 · contain · 픽셀 좌표
@@ -298,7 +442,11 @@ export function MeasurementCanvas({
         <canvas
           ref={canvasRef}
           onClick={handleClick}
-          className="cursor-crosshair"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="cursor-crosshair touch-none"
         />
       </div>
     </div>

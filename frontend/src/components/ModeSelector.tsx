@@ -6,6 +6,7 @@ interface ModeSelectorProps {
   disabled?: boolean
   referenceCount: number
   weldPointCount: number
+  hasRoi: boolean
 }
 
 const MODES: {
@@ -23,6 +24,11 @@ const MODES: {
     label: '2. 용접 경로 측정',
     description: '용접부를 따라 점을 찍어 polyline 길이를 계산합니다.',
   },
+  {
+    id: 'roi',
+    label: '3. ROI 영역 선택',
+    description: '용접부 주변을 드래그/두 점으로 사각형 ROI로 지정합니다.',
+  },
 ]
 
 export function ModeSelector({
@@ -31,6 +37,7 @@ export function ModeSelector({
   disabled = false,
   referenceCount,
   weldPointCount,
+  hasRoi,
 }: ModeSelectorProps) {
   return (
     <div className="space-y-2">
@@ -43,7 +50,11 @@ export function ModeSelector({
           const meta =
             item.id === 'reference'
               ? `${referenceCount}/2 점`
-              : `${weldPointCount}점`
+              : item.id === 'weld'
+                ? `${weldPointCount}점`
+                : hasRoi
+                  ? '지정됨'
+                  : '미지정'
 
           return (
             <button

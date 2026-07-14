@@ -5,7 +5,21 @@ export interface Point2D {
 }
 
 /** Active interaction mode on the measurement canvas */
-export type MeasurementMode = 'reference' | 'weld'
+export type MeasurementMode = 'reference' | 'weld' | 'roi'
+
+/** Axis-aligned ROI in original image pixel coordinates */
+export interface ImageRoi {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Draft corner used while selecting ROI (two-click) */
+export interface RoiDraftCorner {
+  x: number
+  y: number
+}
 
 /** Known-length reference segment for pixel→mm calibration */
 export interface ReferenceSegment {
@@ -142,6 +156,8 @@ export interface MeasurementState {
   referenceSegment: ReferenceSegment
   /** Current draft weld path being measured */
   weldPath: WeldPath
+  /** Semi-automatic analysis ROI (image pixels) */
+  roi: ImageRoi | null
   /** Persistently saved weld measurements on this image */
   savedWelds: WeldMeasurementResult[]
   /** Next weld number to assign (W1, W2, …); only increments on save */
@@ -170,6 +186,7 @@ export const createInitialMeasurementState = (): MeasurementState => ({
   knownLengthMm: 0,
   referenceSegment: createEmptyReferenceSegment(),
   weldPath: createEmptyWeldPath(),
+  roi: null,
   savedWelds: [],
   nextWeldNumber: 1,
 })

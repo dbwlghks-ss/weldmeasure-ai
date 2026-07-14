@@ -6,13 +6,16 @@ import { ModeSelector } from './components/ModeSelector'
 import { ReportPanel } from './components/ReportPanel'
 import { ResultPanel } from './components/ResultPanel'
 import { WeldResultTable } from './components/WeldResultTable'
+import { WeldRoiAnalysisPanel } from './components/WeldRoiAnalysisPanel'
 import {
   analyzeImageWithBackend,
+  analyzeWeldRoiWithBackend,
   checkBackendHealth,
 } from './services/api'
 import type {
   BackendAnalyzeResponse,
   BackendConnectionStatus,
+  BackendWeldRoiResponse,
 } from './types/api'
 import {
   createEmptyReferenceSegment,
@@ -20,6 +23,7 @@ import {
   createInitialMeasurementState,
   type ImageNaturalSize,
   type ImageQualityReport,
+  type ImageRoi,
   type MeasurementMode,
   type Point2D,
 } from './types/measurement'
@@ -44,6 +48,10 @@ function App() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null)
   const [analyzeResult, setAnalyzeResult] =
     useState<BackendAnalyzeResponse | null>(null)
+  const [isRoiAnalyzing, setIsRoiAnalyzing] = useState(false)
+  const [roiAnalyzeError, setRoiAnalyzeError] = useState<string | null>(null)
+  const [roiAnalyzeResult, setRoiAnalyzeResult] =
+    useState<BackendWeldRoiResponse | null>(null)
 
   useEffect(() => {
     return () => {
@@ -129,7 +137,9 @@ function App() {
   const canUndo =
     state.mode === 'reference'
       ? referenceCount > 0
-      : state.weldPath.points.length > 0
+      : state.mode === 'weld'
+        ? state.weldPath.points.length > 0
+        : Boolean(state.roi)
 
   const handleUpload = (file: File) => {
     setState((prev) => {
@@ -144,6 +154,8 @@ function App() {
     setUploadedFile(file)
     setAnalyzeResult(null)
     setAnalyzeError(null)
+    setRoiAnalyzeResult(null)
+    setRoiAnalyzeError(null)
     setHint('이미지가 업로드되었습니다. 기준 구간 A–B를 선택하세요.')
   }
 
@@ -156,6 +168,8 @@ function App() {
     setImageQuality(null)
     setAnalyzeResult(null)
     setAnalyzeError(null)
+    setRoiAnalyzeResult(null)
+    setRoiAnalyzeError(null)
     setHint(null)
   }
 
@@ -181,7 +195,47 @@ function App() {
 
     setAnalyzeResult(response.data)
     setBackendStatus('connected')
-    setHint('백엔드 분석 stub 응답을 수신했습니다.')
+    setHint('백엔드 OpenCV 품질 분석 응답을 수신했습니다.')
+  }
+
+  const handleRoiAnalyze = async () => {
+    if (!uploadedFile) {
+      setRoiAnalyzeError('먼저 이미지를 업로드해주세요.')
+      return
+    }
+    if (!state.roi) {
+      setRoiAnalyzeError('ROI 영역을 먼저 지정해주세요.')
+      return
+    }
+
+    setIsRoiAnalyzing(true)
+    setRoiAnalyzeError(null)
+    const response = await analyzeWeldRoiWithBackend({
+      file: uploadedFile,
+      roi: state.roi,
+      mmPerPx: result.mmPerPx,
+    })
+    setIsRoiAnalyzing(false)
+
+    if (!response.ok || !response.data) {
+      setRoiAnalyzeResult(null)
+      setRoiAnalyzeError(
+        response.error ?? '백엔드 서버가 실행 중인지 확인해주세요',
+      )
+      if (response.error?.includes('백엔드 서버')) {
+        setBackendStatus('disconnected')
+      }
+      return
+    }
+
+    setRoiAnalyzeResult(response.data)
+    setBackendStatus('connected')
+    setHint(
+      `ROI 분석 완료 · ${response.data.estimated_pixel_length.toFixed(1)} px` +
+        (response.data.estimated_length_mm !== null
+          ? ` / ${response.data.estimated_length_mm.toFixed(2)} mm`
+          : ''),
+    )
   }
 
   const handleModeChange = (mode: MeasurementMode) => {
@@ -189,7 +243,9 @@ function App() {
     setHint(
       mode === 'reference'
         ? '기준 구간 모드: A, B 두 점을 클릭하세요.'
-        : '용접 경로 모드: 경로를 따라 점을 찍은 뒤 저장하세요.',
+        : mode === 'weld'
+          ? '용접 경로 모드: 경로를 따라 점을 찍은 뒤 저장하세요.'
+          : 'ROI 모드: 드래그하거나 두 점을 클릭해 사각형을 지정하세요.',
     )
   }
 
@@ -208,7 +264,20 @@ function App() {
     setState((prev) => ({ ...prev, imageNaturalSize: size }))
   }, [])
 
+  const handleRoiChange = (roi: ImageRoi | null) => {
+    setState((prev) => ({ ...prev, roi }))
+    setRoiAnalyzeResult(null)
+    setRoiAnalyzeError(null)
+    if (roi) {
+      setHint(
+        `ROI 지정됨 (${Math.round(roi.width)}×${Math.round(roi.height)} px)`,
+      )
+    }
+  }
+
   const handlePoint = (point: Point2D) => {
+    if (state.mode === 'roi') return
+
     if (state.mode === 'reference') {
       const segment = state.referenceSegment
 
@@ -306,7 +375,20 @@ function App() {
     setHint('현재 용접 경로(초안)가 초기화되었습니다.')
   }
 
+  const handleResetRoi = () => {
+    setState((prev) => ({ ...prev, roi: null }))
+    setRoiAnalyzeResult(null)
+    setRoiAnalyzeError(null)
+    setHint('ROI가 초기화되었습니다.')
+  }
+
   const handleUndoLastPoint = () => {
+    if (state.mode === 'roi') {
+      if (!state.roi) return
+      handleResetRoi()
+      return
+    }
+
     if (state.mode === 'reference') {
       if (state.referenceSegment.end) {
         setState((prev) => ({
@@ -344,11 +426,14 @@ function App() {
       knownLengthMm: 0,
       referenceSegment: createEmptyReferenceSegment(0),
       weldPath: createEmptyWeldPath(),
+      roi: null,
       savedWelds: [],
       nextWeldNumber: 1,
     }))
+    setRoiAnalyzeResult(null)
+    setRoiAnalyzeError(null)
     setHint(
-      '전체 초기화: 기준·현재 경로·저장된 용접부 결과가 모두 지워졌습니다.',
+      '전체 초기화: 기준·경로·ROI·저장된 용접부 결과가 모두 지워졌습니다.',
     )
   }
 
@@ -366,12 +451,12 @@ function App() {
               WeldMeasure AI
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-              CAD 기준 치수 기반 용접 길이 측정 보조 툴 · 다중 용접부 저장
+              CAD 기준 치수 기반 용접 길이 측정 · ROI 반자동 후보 추출
             </p>
           </div>
           <div className="inline-flex items-center gap-2 self-start rounded-md border border-blue-800/20 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 sm:self-auto">
             <span className="h-1.5 w-1.5 rounded-sm bg-blue-600" />
-            Manual Measurement MVP
+            Manual + OpenCV ROI MVP
           </div>
         </header>
 
@@ -379,30 +464,29 @@ function App() {
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
             사용 순서
           </p>
-          <ol className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-6">
+          <ol className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
               <span className="font-semibold text-blue-700">1.</span> 제품 사진
               업로드
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">2.</span> 기준 구간
-              A–B 선택
+              <span className="font-semibold text-blue-700">2.</span> 기준 A–B +
+              mm 입력
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">3.</span> 기준 길이
-              (mm) 입력
+              <span className="font-semibold text-blue-700">3.</span> 수동 경로
+              또는 ROI 지정
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">4.</span> 용접 경로
-              측정
+              <span className="font-semibold text-blue-700">4.</span> ROI 용접
+              후보 분석
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">5.</span> 결과 저장
-              (W1, W2…)
+              <span className="font-semibold text-blue-700">5.</span> W1/W2 수동
+              저장
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">6.</span> 반복 측정 /
-              CSV 내보내기
+              <span className="font-semibold text-blue-700">6.</span> CSV / 리포트
             </li>
           </ol>
         </div>
@@ -429,6 +513,22 @@ function App() {
               }}
               analyzeError={analyzeError}
               analyzeResult={analyzeResult}
+            />
+
+            <WeldRoiAnalysisPanel
+              roi={state.roi}
+              hasImage={Boolean(uploadedFile)}
+              mmPerPx={result.mmPerPx}
+              isAnalyzing={isRoiAnalyzing}
+              error={roiAnalyzeError}
+              result={roiAnalyzeResult}
+              onAnalyze={() => {
+                void handleRoiAnalyze()
+              }}
+              onClearResult={() => {
+                setRoiAnalyzeResult(null)
+                setRoiAnalyzeError(null)
+              }}
             />
 
             <div className="rounded-lg border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur">
@@ -459,6 +559,14 @@ function App() {
                 </button>
                 <button
                   type="button"
+                  disabled={controlsDisabled || !state.roi}
+                  onClick={handleResetRoi}
+                  className="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-800 hover:border-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  ROI 초기화
+                </button>
+                <button
+                  type="button"
                   disabled={controlsDisabled || !canUndo}
                   onClick={handleUndoLastPoint}
                   className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
@@ -469,14 +577,15 @@ function App() {
                   type="button"
                   disabled={controlsDisabled}
                   onClick={handleResetAll}
-                  title="기준·현재 경로·저장된 용접부를 모두 초기화합니다"
+                  title="기준·현재 경로·ROI·저장된 용접부를 모두 초기화합니다"
                   className="rounded-md border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   전체 초기화
                 </button>
               </div>
               <p className="mt-2 text-[11px] text-slate-500">
-                전체 초기화는 저장된 용접부(W1, W2…) 결과도 함께 삭제합니다.
+                ROI 분석 결과는 미리보기이며, 수동 W1/W2 저장 테이블과는
+                분리됩니다.
               </p>
               {hint && (
                 <p className="mt-2 text-xs text-blue-800" role="status">
@@ -492,6 +601,7 @@ function App() {
                 disabled={!state.imageUrl}
                 referenceCount={referenceCount}
                 weldPointCount={state.weldPath.points.length}
+                hasRoi={Boolean(state.roi)}
               />
             </div>
 
@@ -502,10 +612,12 @@ function App() {
               referenceSegment={state.referenceSegment}
               weldPath={state.weldPath}
               savedWelds={state.savedWelds}
+              roi={state.roi}
               weldLengthMm={result.weldLengthMm}
               weldLengthPx={result.weldLengthPx}
               onImageLoad={handleImageLoad}
               onPoint={handlePoint}
+              onRoiChange={handleRoiChange}
             />
 
             <WeldResultTable
@@ -537,6 +649,7 @@ function App() {
                 disabled={!state.imageUrl}
                 referenceCount={referenceCount}
                 weldPointCount={state.weldPath.points.length}
+                hasRoi={Boolean(state.roi)}
               />
             </div>
 
@@ -555,9 +668,11 @@ function App() {
         </main>
 
         <footer className="mt-6 flex flex-col gap-2 border-t border-slate-200/80 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>현재 개발 단계: Manual Measurement MVP · FastAPI stub 연동</p>
+          <p>
+            현재 개발 단계: Manual Measurement + OpenCV ROI · YOLO/SAM 미연동
+          </p>
           <p className="font-medium text-slate-600">
-            수동 측정 유지 · /health · /analyze-image 테스트
+            /health · /analyze-image · /analyze-weld-roi
           </p>
         </footer>
       </div>
