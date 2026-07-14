@@ -5,7 +5,7 @@ export interface Point2D {
 }
 
 /** Active interaction mode on the measurement canvas */
-export type MeasurementMode = 'reference' | 'weld' | 'roi'
+export type MeasurementMode = 'reference' | 'weld' | 'roi' | 'labeling'
 
 /** Axis-aligned ROI in original image pixel coordinates */
 export interface ImageRoi {

@@ -7,6 +7,8 @@ interface ModeSelectorProps {
   referenceCount: number
   weldPointCount: number
   hasRoi: boolean
+  labelingPointCount: number
+  labelCount: number
 }
 
 const MODES: {
@@ -29,6 +31,12 @@ const MODES: {
     label: '3. ROI 영역 선택',
     description: '용접부 주변을 드래그/두 점으로 사각형 ROI로 지정합니다.',
   },
+  {
+    id: 'labeling',
+    label: '4. AI 라벨링',
+    description:
+      '용접부 polygon을 그려 YOLO segmentation 학습 라벨을 만듭니다.',
+  },
 ]
 
 export function ModeSelector({
@@ -38,6 +46,8 @@ export function ModeSelector({
   referenceCount,
   weldPointCount,
   hasRoi,
+  labelingPointCount,
+  labelCount,
 }: ModeSelectorProps) {
   return (
     <div className="space-y-2">
@@ -52,9 +62,11 @@ export function ModeSelector({
               ? `${referenceCount}/2 점`
               : item.id === 'weld'
                 ? `${weldPointCount}점`
-                : hasRoi
-                  ? '지정됨'
-                  : '미지정'
+                : item.id === 'roi'
+                  ? hasRoi
+                    ? '지정됨'
+                    : '미지정'
+                  : `초안 ${labelingPointCount} · 저장 ${labelCount}`
 
           return (
             <button
@@ -65,7 +77,9 @@ export function ModeSelector({
               className={[
                 'rounded-md border px-3 py-3 text-left transition-colors',
                 active
-                  ? 'border-blue-600 bg-blue-50 text-slate-900'
+                  ? item.id === 'labeling'
+                    ? 'border-teal-600 bg-teal-50 text-slate-900'
+                    : 'border-blue-600 bg-blue-50 text-slate-900'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50',
                 disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
               ].join(' ')}

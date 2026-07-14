@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BackendPanel } from './components/BackendPanel'
+import { DatasetBuilderPanel } from './components/DatasetBuilderPanel'
 import { ImageUploader } from './components/ImageUploader'
 import { MeasurementCanvas } from './components/MeasurementCanvas'
 import { ModeSelector } from './components/ModeSelector'
@@ -18,6 +19,7 @@ import type {
   BackendConnectionStatus,
   BackendWeldRoiResponse,
 } from './types/api'
+import type { DatasetLabel, PolygonPoint } from './types/dataset'
 import {
   createEmptyReferenceSegment,
   createEmptyWeldPath,
@@ -29,6 +31,12 @@ import {
   type Point2D,
   type ValidationComparison,
 } from './types/measurement'
+import {
+  createDatasetLabel,
+  downloadLabelJson,
+  downloadYoloLabels,
+  pointsAreClose,
+} from './utils/datasetExport'
 import {
   computeMeasurementResult,
   computeWeldSummaryStats,
@@ -61,6 +69,8 @@ function App() {
     useState<BackendWeldRoiResponse | null>(null)
   const [roiResultSaved, setRoiResultSaved] = useState(false)
   const [validations, setValidations] = useState<ValidationComparison[]>([])
+  const [datasetLabels, setDatasetLabels] = useState<DatasetLabel[]>([])
+  const [labelDraftPoints, setLabelDraftPoints] = useState<PolygonPoint[]>([])
 
   useEffect(() => {
     return () => {
@@ -153,7 +163,9 @@ function App() {
       ? referenceCount > 0
       : state.mode === 'weld'
         ? state.weldPath.points.length > 0
-        : Boolean(state.roi)
+        : state.mode === 'labeling'
+          ? labelDraftPoints.length > 0
+          : Boolean(state.roi)
 
   const handleUpload = (file: File) => {
     setState((prev) => {
@@ -172,6 +184,8 @@ function App() {
     setRoiAnalyzeError(null)
     setRoiResultSaved(false)
     setValidations([])
+    setDatasetLabels([])
+    setLabelDraftPoints([])
     setHint('이미지가 업로드되었습니다. 기준 구간 A–B를 선택하세요.')
   }
 
@@ -188,6 +202,8 @@ function App() {
     setRoiAnalyzeError(null)
     setRoiResultSaved(false)
     setValidations([])
+    setDatasetLabels([])
+    setLabelDraftPoints([])
     setHint(null)
   }
 
@@ -264,7 +280,9 @@ function App() {
         ? '기준 구간 모드: A, B 두 점을 클릭하세요.'
         : mode === 'weld'
           ? '용접 경로 모드: 경로를 따라 점을 찍은 뒤 저장하세요.'
-          : 'ROI 모드: 드래그하거나 두 점을 클릭해 사각형을 지정하세요.',
+          : mode === 'roi'
+            ? 'ROI 모드: 드래그하거나 두 점을 클릭해 사각형을 지정하세요.'
+            : 'AI 라벨링 모드: 클릭으로 polygon 점을 추가하고, 더블클릭 또는 완료로 확정하세요.',
     )
   }
 
@@ -297,6 +315,12 @@ function App() {
 
   const handlePoint = (point: Point2D) => {
     if (state.mode === 'roi') return
+
+    if (state.mode === 'labeling') {
+      setLabelDraftPoints((prev) => [...prev, { x: point.x, y: point.y }])
+      setHint(`라벨 초안 점 V${labelDraftPoints.length + 1} 추가됨`)
+      return
+    }
 
     if (state.mode === 'reference') {
       const segment = state.referenceSegment
@@ -339,6 +363,37 @@ function App() {
       },
     }))
     setHint(`현재 경로 점 P${nextIndex} 추가됨`)
+  }
+
+  const finalizeLabelDraft = (fromDoubleClick = false) => {
+    if (!state.imageNaturalSize) {
+      setHint('이미지 크기를 확인할 수 없어 라벨을 저장할 수 없습니다.')
+      return
+    }
+
+    let points = [...labelDraftPoints]
+    if (
+      fromDoubleClick &&
+      points.length >= 2 &&
+      pointsAreClose(points[points.length - 1], points[points.length - 2])
+    ) {
+      points = points.slice(0, -1)
+    }
+
+    if (points.length < 3) {
+      setHint('polygon은 최소 3점이 필요합니다.')
+      return
+    }
+
+    const saved = createDatasetLabel({
+      points,
+      sourceImageName: state.imageFileName,
+      imageWidth: state.imageNaturalSize.width,
+      imageHeight: state.imageNaturalSize.height,
+    })
+    setDatasetLabels((prev) => [...prev, saved])
+    setLabelDraftPoints([])
+    setHint(`L${datasetLabels.length + 1} 라벨 저장 완료 (${saved.points.length}점).`)
   }
 
   const handleSaveWeld = () => {
@@ -469,6 +524,13 @@ function App() {
       return
     }
 
+    if (state.mode === 'labeling') {
+      if (labelDraftPoints.length === 0) return
+      setLabelDraftPoints((prev) => prev.slice(0, -1))
+      setHint('마지막 라벨 점을 되돌렸습니다.')
+      return
+    }
+
     if (state.mode === 'reference') {
       if (state.referenceSegment.end) {
         setState((prev) => ({
@@ -514,8 +576,10 @@ function App() {
     setRoiAnalyzeError(null)
     setRoiResultSaved(false)
     setValidations([])
+    setDatasetLabels([])
+    setLabelDraftPoints([])
     setHint(
-      '전체 초기화: 기준·경로·ROI·저장된 용접부·검증 결과가 모두 지워졌습니다.',
+      '전체 초기화: 기준·경로·ROI·용접부·검증·라벨 결과가 모두 지워졌습니다.',
     )
   }
 
@@ -568,7 +632,8 @@ function App() {
               저장
             </li>
             <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">6.</span> CSV / 리포트
+              <span className="font-semibold text-blue-700">6.</span> CSV /
+              리포트 · AI 라벨 export
             </li>
           </ol>
         </div>
@@ -688,6 +753,8 @@ function App() {
                 referenceCount={referenceCount}
                 weldPointCount={state.weldPath.points.length}
                 hasRoi={Boolean(state.roi)}
+                labelingPointCount={labelDraftPoints.length}
+                labelCount={datasetLabels.length}
               />
             </div>
 
@@ -699,11 +766,14 @@ function App() {
               weldPath={state.weldPath}
               savedWelds={state.savedWelds}
               roi={state.roi}
+              datasetLabels={datasetLabels}
+              labelDraftPoints={labelDraftPoints}
               weldLengthMm={result.weldLengthMm}
               weldLengthPx={result.weldLengthPx}
               onImageLoad={handleImageLoad}
               onPoint={handlePoint}
               onRoiChange={handleRoiChange}
+              onFinalizeLabelDraft={() => finalizeLabelDraft(true)}
             />
 
             <WeldResultTable
@@ -720,6 +790,36 @@ function App() {
               onSave={handleSaveValidation}
               onDelete={handleDeleteValidation}
               onExportCsv={handleExportValidationCsv}
+            />
+
+            <DatasetBuilderPanel
+              hasImage={Boolean(state.imageUrl)}
+              labels={datasetLabels}
+              draftPoints={labelDraftPoints}
+              onFinalizeDraft={() => finalizeLabelDraft(false)}
+              onClearDraft={() => {
+                setLabelDraftPoints([])
+                setHint('라벨 초안이 취소되었습니다.')
+              }}
+              onDeleteLabel={(id) => {
+                setDatasetLabels((prev) => prev.filter((l) => l.id !== id))
+                setHint('라벨이 삭제되었습니다.')
+              }}
+              onClearAllLabels={() => {
+                setDatasetLabels([])
+                setLabelDraftPoints([])
+                setHint('전체 라벨이 초기화되었습니다.')
+              }}
+              onExportYolo={() => {
+                if (datasetLabels.length === 0) return
+                downloadYoloLabels(datasetLabels)
+                setHint('yolo-labels.txt 다운로드를 시작했습니다.')
+              }}
+              onExportJson={() => {
+                if (datasetLabels.length === 0) return
+                downloadLabelJson(datasetLabels)
+                setHint('weld-labels.json 다운로드를 시작했습니다.')
+              }}
             />
 
             <ReportPanel
@@ -747,6 +847,8 @@ function App() {
                 referenceCount={referenceCount}
                 weldPointCount={state.weldPath.points.length}
                 hasRoi={Boolean(state.roi)}
+                labelingPointCount={labelDraftPoints.length}
+                labelCount={datasetLabels.length}
               />
             </div>
 
@@ -766,7 +868,8 @@ function App() {
 
         <footer className="mt-6 flex flex-col gap-2 border-t border-slate-200/80 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <p>
-            현재 개발 단계: Manual Measurement + OpenCV ROI · YOLO/SAM 미연동
+            현재 개발 단계: Manual + OpenCV ROI + Dataset Builder · YOLO/SAM
+            미연동
           </p>
           <p className="font-medium text-slate-600">
             /health · /analyze-image · /analyze-weld-roi

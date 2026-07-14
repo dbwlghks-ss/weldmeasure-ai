@@ -14,6 +14,7 @@ import type {
   WeldMeasurementResult,
   WeldPath,
 } from '../types/measurement'
+import type { DatasetLabel, PolygonPoint } from '../types/dataset'
 import {
   canvasEventToImagePoint,
   computeContainLayout,
@@ -29,6 +30,10 @@ const SAVED_ROI_FILL = 'rgba(124, 58, 237, 0.12)'
 const ROI_STROKE = '#16a34a'
 const ROI_FILL = 'rgba(22, 163, 74, 0.12)'
 const ROI_PREVIEW = '#7c3aed'
+const LABEL_STROKE = 'rgba(13, 148, 136, 0.95)'
+const LABEL_FILL = 'rgba(20, 184, 166, 0.28)'
+const LABEL_DRAFT_STROKE = '#0d9488'
+const LABEL_DRAFT_POINT = '#14b8a6'
 
 function pointsToRoi(a: Point2D, b: Point2D): ImageRoi {
   const x = Math.min(a.x, b.x)
@@ -49,11 +54,14 @@ interface MeasurementCanvasProps {
   weldPath: WeldPath
   savedWelds: WeldMeasurementResult[]
   roi: ImageRoi | null
+  datasetLabels: DatasetLabel[]
+  labelDraftPoints: PolygonPoint[]
   weldLengthMm: number | null
   weldLengthPx: number | null
   onImageLoad: (size: ImageNaturalSize) => void
   onPoint: (point: Point2D) => void
   onRoiChange: (roi: ImageRoi | null) => void
+  onFinalizeLabelDraft: () => void
 }
 
 export function MeasurementCanvas({
@@ -64,11 +72,14 @@ export function MeasurementCanvas({
   weldPath,
   savedWelds,
   roi,
+  datasetLabels,
+  labelDraftPoints,
   weldLengthMm,
   weldLengthPx,
   onImageLoad,
   onPoint,
   onRoiChange,
+  onFinalizeLabelDraft,
 }: MeasurementCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -240,6 +251,45 @@ export function MeasurementCanvas({
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     }
 
+    const drawPolygon = (
+      points: PolygonPoint[],
+      stroke: string,
+      fill: string,
+      labelText: string | null,
+      closed: boolean,
+    ) => {
+      if (points.length === 0) return
+      ctx.save()
+      ctx.beginPath()
+      ctx.moveTo(points[0].x, points[0].y)
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i].x, points[i].y)
+      }
+      if (closed && points.length >= 3) {
+        ctx.closePath()
+        ctx.fillStyle = fill
+        ctx.fill()
+      }
+      ctx.strokeStyle = stroke
+      ctx.lineWidth = Math.max(2, 2.4 / layout.scale)
+      ctx.lineJoin = 'round'
+      ctx.lineCap = 'round'
+      ctx.stroke()
+      if (labelText && points.length > 0) {
+        const cx =
+          points.reduce((sum, p) => sum + p.x, 0) / points.length
+        const cy =
+          points.reduce((sum, p) => sum + p.y, 0) / points.length
+        ctx.font = `700 ${fontSize}px IBM Plex Sans, sans-serif`
+        ctx.lineWidth = Math.max(2, fontSize * 0.18)
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.75)'
+        ctx.fillStyle = '#ecfdf5'
+        ctx.strokeText(labelText, cx + 4 / layout.scale, cy)
+        ctx.fillText(labelText, cx + 4 / layout.scale, cy)
+      }
+      ctx.restore()
+    }
+
     for (const weld of savedWelds) {
       if (weld.measurementMethod === 'roi-opencv' && weld.roi) {
         drawRoiBox(
@@ -298,6 +348,44 @@ export function MeasurementCanvas({
       drawPoint(pendingCorner, ROI_PREVIEW, 'ROI1', draftPointRadius)
     }
 
+    datasetLabels.forEach((item, index) => {
+      drawPolygon(
+        item.points,
+        LABEL_STROKE,
+        LABEL_FILL,
+        `L${index + 1}`,
+        true,
+      )
+    })
+
+    if (labelDraftPoints.length > 0) {
+      drawPolygon(
+        labelDraftPoints,
+        LABEL_DRAFT_STROKE,
+        'rgba(20, 184, 166, 0.12)',
+        null,
+        false,
+      )
+      if (labelDraftPoints.length >= 2) {
+        drawPolyline(
+          [
+            labelDraftPoints[labelDraftPoints.length - 1],
+            labelDraftPoints[0],
+          ],
+          'rgba(13, 148, 136, 0.35)',
+          Math.max(1.5, 1.5 / layout.scale),
+        )
+      }
+      labelDraftPoints.forEach((point, index) => {
+        drawPoint(
+          point,
+          LABEL_DRAFT_POINT,
+          `V${index + 1}`,
+          draftPointRadius,
+        )
+      })
+    }
+
     if (
       weldPath.points.length >= 2 &&
       (weldLengthMm !== null || weldLengthPx !== null)
@@ -343,6 +431,8 @@ export function MeasurementCanvas({
     roi,
     roiPreview,
     pendingCorner,
+    datasetLabels,
+    labelDraftPoints,
     weldLengthMm,
     weldLengthPx,
   ])
@@ -425,6 +515,12 @@ export function MeasurementCanvas({
     onPoint(point)
   }
 
+  const handleDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (mode !== 'labeling') return
+    event.preventDefault()
+    onFinalizeLabelDraft()
+  }
+
   if (!imageUrl) {
     return (
       <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-dashed border-slate-300 bg-[linear-gradient(180deg,#f8fafc_0%,#eef2f7_100%)]">
@@ -434,7 +530,7 @@ export function MeasurementCanvas({
           </p>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500">
             이미지를 업로드하면 비율을 유지한 채 표시됩니다. 기준 구간, 용접
-            경로, ROI를 지정할 수 있습니다.
+            경로, ROI, AI 라벨링 polygon을 지정할 수 있습니다.
           </p>
         </div>
       </div>
@@ -446,7 +542,9 @@ export function MeasurementCanvas({
       ? '기준 구간 선택 중 (A → B)'
       : mode === 'weld'
         ? '용접 경로 측정 중 (강조) · 저장본은 옅은 표시'
-        : 'ROI 영역 선택 중 · 드래그 또는 두 점 클릭'
+        : mode === 'roi'
+          ? 'ROI 영역 선택 중 · 드래그 또는 두 점 클릭'
+          : 'AI 라벨링 중 · 클릭으로 점 추가 · 더블클릭으로 polygon 완료'
 
   return (
     <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/95 shadow-sm">
@@ -455,7 +553,7 @@ export function MeasurementCanvas({
           {modeLabel}
         </p>
         <p className="text-[11px] text-slate-500">
-          저장 {savedWelds.length}개 · contain · 픽셀 좌표
+          저장 {savedWelds.length}개 · 라벨 {datasetLabels.length}개 · contain
         </p>
       </div>
       <div
@@ -465,6 +563,7 @@ export function MeasurementCanvas({
         <canvas
           ref={canvasRef}
           onClick={handleClick}
+          onDoubleClick={handleDoubleClick}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
