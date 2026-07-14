@@ -16,3 +16,9 @@ dist-ssr
 .vscode/*
 !.vscode/extensions.json
 .idea
+
+# Python backend
+**/__pycache__/
+**/.venv/
+**/venv/
+*.pyc
