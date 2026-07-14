@@ -39,13 +39,13 @@ export function DatasetBuilderPanel({
   onExportFlatPackage,
   isExportingZip = false,
 }: DatasetBuilderPanelProps) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const canFinalize = draftPoints.length >= 3
   const canExport = labels.length > 0
   const safeName = sanitizeSampleName(sampleName)
 
   return (
-    <div className="space-y-4 rounded-lg border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
+    <div className="saas-card space-y-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <button
           type="button"

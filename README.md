@@ -58,7 +58,7 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 ## YOLO 학습 준비 흐름
 
-아직 서버 자동 추론이 아니라, **데이터셋 준비 → 별도 스크립트 학습 → 별도 스크립트 예측** 단계입니다.
+아직 서버 자동 추론이 아니라, **데이터셋 준비 → 검증 → 별도 스크립트 학습 → 예측** 단계입니다.
 
 1. **데이터셋 준비 (Frontend)**  
    AI 라벨링 모드로 polygon을 그리고 Dataset Builder에서 TXT/ZIP/`data.yaml`을 export합니다.
@@ -66,12 +66,18 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
    - 이미지 → `datasets/weld-seg/images/train` 또는 `val`  
    - 라벨 TXT → `datasets/weld-seg/labels/train` 또는 `val`  
    - 이미지와 라벨 **파일명(확장자 제외)이 동일**해야 합니다.
-3. **학습 (CLI)**  
+3. **데이터셋 검증 (필수)**  
+   ```bash
+   python backend/yolo/validate_dataset.py
+   ```
+   이미지·라벨 매칭, YOLO seg 좌표 형식, class_id=0 등을 검사합니다.  
+   (`train_yolo_seg.py`도 학습 전 자동 검증합니다.)
+4. **학습 (CLI)**  
    ```bash
    pip install -r backend/requirements.txt
    python backend/yolo/train_yolo_seg.py --epochs 30 --imgsz 640 --batch 4
    ```
-4. **예측 (CLI)**  
+5. **예측 (CLI)**  
    ```bash
    python backend/yolo/predict_yolo_seg.py --model runs/segment/train/weights/best.pt --image sample.jpg
    ```

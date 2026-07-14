@@ -15,6 +15,8 @@ interface ValidationPanelProps {
   welds: WeldMeasurementResult[]
   comparisons: ValidationComparison[]
   summary: ValidationSummaryStats
+  /** False when reference length has not been confirmed */
+  calibrationReady?: boolean
   onSave: (comparison: ValidationComparison) => void
   onDelete: (id: string) => void
   onExportCsv: () => void
@@ -49,11 +51,12 @@ export function ValidationPanel({
   welds,
   comparisons,
   summary,
+  calibrationReady = true,
   onSave,
   onDelete,
   onExportCsv,
 }: ValidationPanelProps) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [referenceId, setReferenceId] = useState('')
   const [targetId, setTargetId] = useState('')
 
@@ -120,6 +123,7 @@ export function ValidationPanel({
   }, [reference, target, sameWeld])
 
   const canSave =
+    calibrationReady &&
     Boolean(reference) &&
     Boolean(target) &&
     !sameWeld &&
@@ -127,6 +131,7 @@ export function ValidationPanel({
     preview !== null
 
   const handleSave = () => {
+    if (!calibrationReady) return
     if (!reference || !target || !preview || !canSave) return
     onSave(
       createValidationComparison({
@@ -138,7 +143,7 @@ export function ValidationPanel({
   }
 
   return (
-    <div className="space-y-4 rounded-lg border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
+    <div className="saas-card space-y-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <button
           type="button"
@@ -169,6 +174,13 @@ export function ValidationPanel({
         </p>
       ) : (
         <>
+          {!calibrationReady && (
+            <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              캘리브레이션이 완료되지 않았습니다. 기준 길이를 설정한 뒤 Manual /
+              ROI mm 비교를 사용하세요.
+            </p>
+          )}
+
           <p className="text-xs leading-relaxed text-slate-600">
             기준값(보통 Manual)과 비교값(보통 ROI OpenCV)을 선택해 오차율과
             정확도 점수를 계산합니다. Manual끼리·ROI끼리 비교도 가능합니다.
@@ -179,7 +191,7 @@ export function ValidationPanel({
               비교하려면 저장된 용접부가 2개 이상 필요합니다.
             </p>
           ) : (
-            <div className="space-y-3">
+            <div className={`space-y-3 ${!calibrationReady ? 'opacity-50 pointer-events-none' : ''}`}>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-xs">
                   <span className="font-semibold text-slate-700">기준값</span>

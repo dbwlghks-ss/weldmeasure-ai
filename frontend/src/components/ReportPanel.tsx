@@ -43,7 +43,7 @@ export function ReportPanel({
   validationSummary,
   onStatus,
 }: ReportPanelProps) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   const [reportText, setReportText] = useState<string | null>(null)
 
   const canGenerate = welds.length > 0
@@ -89,7 +89,7 @@ export function ReportPanel({
   }
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white/90 p-4 shadow-sm backdrop-blur">
+    <div className="saas-card space-y-4 p-4">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

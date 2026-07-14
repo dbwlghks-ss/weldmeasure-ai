@@ -190,13 +190,24 @@ export interface CanvasDisplayLayout {
   containerHeight: number
 }
 
+/** UI status for the reference-length confirmation flow */
+export type CalibrationUiStatus =
+  | 'needs_points'
+  | 'needs_length_input'
+  | 'needs_confirm'
+  | 'pending_reapply'
+  | 'complete'
+
 /** Top-level app measurement state (frontend MVP) */
 export interface MeasurementState {
   imageUrl: string | null
   imageFileName: string | null
   imageNaturalSize: ImageNaturalSize | null
   mode: MeasurementMode
-  knownLengthMm: number
+  /** Length currently typed in the input (not yet applied) */
+  draftReferenceLengthMm: number
+  /** Length confirmed via "기준 길이 설정" — drives mm/px conversion */
+  confirmedReferenceLengthMm: number
   referenceSegment: ReferenceSegment
   /** Current draft weld path being measured */
   weldPath: WeldPath
@@ -227,7 +238,8 @@ export const createInitialMeasurementState = (): MeasurementState => ({
   imageFileName: null,
   imageNaturalSize: null,
   mode: 'reference',
-  knownLengthMm: 0,
+  draftReferenceLengthMm: 0,
+  confirmedReferenceLengthMm: 0,
   referenceSegment: createEmptyReferenceSegment(),
   weldPath: createEmptyWeldPath(),
   roi: null,

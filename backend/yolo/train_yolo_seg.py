@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 def project_root() -> Path:
@@ -111,7 +111,42 @@ def parse_args() -> argparse.Namespace:
         default="train",
         help="Run name under project (default: train)",
     )
+    parser.add_argument(
+        "--skip-validate",
+        action="store_true",
+        help="Skip dataset validation before training (not recommended)",
+    )
     return parser.parse_args()
+
+
+def run_pretrain_validation(dataset_dir: Path) -> int:
+    """Run validate_dataset checks; return 0 if OK else 1."""
+    script_dir = Path(__file__).resolve().parent
+    if str(script_dir) not in sys.path:
+        sys.path.insert(0, str(script_dir))
+
+    from validate_dataset import print_report, validate_dataset
+
+    print("=" * 60)
+    print("Pre-train dataset validation")
+    print("=" * 60)
+    print(
+        "Tip: you can also run this separately:\n"
+        "  python backend/yolo/validate_dataset.py\n",
+    )
+    report = validate_dataset(dataset_dir)
+    print_report(report)
+    print("=" * 60)
+    if not report.ok:
+        print(
+            "\nERROR: 데이터셋 검증에 실패했습니다. 학습을 중단합니다.\n"
+            "  문제를 수정한 뒤 다시 실행하거나, "
+            "(비권장) --skip-validate 로 검증을 건너뛸 수 있습니다.",
+            file=sys.stderr,
+        )
+        return 1
+    print("Dataset validation passed. Continuing to training…\n")
+    return 0
 
 
 def main() -> int:
@@ -143,6 +178,18 @@ def main() -> int:
             return 1
 
     print_dataset_summary(data_yaml)
+
+    if args.skip_validate:
+        print(
+            "\n[경고] --skip-validate: 데이터셋 검증을 건너뜁니다.\n"
+            "  가능하면 학습 전에 실행하세요:\n"
+            "  python backend/yolo/validate_dataset.py\n",
+            file=sys.stderr,
+        )
+    else:
+        status = run_pretrain_validation(dataset_dir)
+        if status != 0:
+            return status
 
     try:
         from ultralytics import YOLO

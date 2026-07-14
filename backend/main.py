@@ -96,6 +96,11 @@ class RoiModel(BaseModel):
     height: int
 
 
+class PointModel(BaseModel):
+    x: float
+    y: float
+
+
 class WeldRoiAnalyzeResponse(BaseModel):
     status: Literal["ok"] = "ok"
     processing_status: Literal["roi_analyzed"] = "roi_analyzed"
@@ -105,10 +110,15 @@ class WeldRoiAnalyzeResponse(BaseModel):
     estimated_pixel_length: float
     estimated_length_mm: float | None = None
     confidence_score: int
-    confidence_label: Literal["신뢰 가능", "참고 가능", "재측정 권장"]
+    confidence_label: Literal["신뢰 가능", "참고 가능", "수동 확인 권장", "재측정 권장"]
     warnings: list[str]
     message: str
     overlay_image_base64: str | None = None
+    is_estimate: bool = True
+    analysis_method: Literal[
+        "skeleton", "pca_projection", "min_area_rect", "fallback"
+    ] = "fallback"
+    centerline_points: list[PointModel] = []
     # Reserved for future “save as W#” conversion on the frontend.
     savable_preview: dict[str, Any] | None = None
 
@@ -227,8 +237,15 @@ async def analyze_weld_roi_endpoint(
         "confidence_label": result["confidence_label"],
         "source": "opencv_roi_preview",
         "ready_to_save": False,
-        "note": "수동 확인 후 W 항목으로 저장하는 UI는 다음 단계에서 연결 가능합니다.",
+        "note": "OpenCV 후보 추정값입니다. 수동 경로로 가져와 확인 후 저장하세요.",
+        "centerline_points": result.get("centerline_points") or [],
+        "analysis_method": result.get("analysis_method"),
     }
+
+    centerline_raw = result.get("centerline_points") or []
+    centerline_points = [
+        PointModel(x=float(p["x"]), y=float(p["y"])) for p in centerline_raw
+    ]
 
     return WeldRoiAnalyzeResponse(
         engine=result.get("engine", "opencv_roi"),
@@ -241,6 +258,9 @@ async def analyze_weld_roi_endpoint(
         warnings=list(result["warnings"]),
         message=str(result["message"]),
         overlay_image_base64=result.get("overlay_image_base64") or None,
+        is_estimate=bool(result.get("is_estimate", True)),
+        analysis_method=result.get("analysis_method") or "fallback",
+        centerline_points=centerline_points,
         savable_preview=savable_preview,
     )
 

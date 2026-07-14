@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BackendPanel } from './components/BackendPanel'
+import { CompactStepper } from './components/CompactStepper'
 import { DatasetBuilderPanel } from './components/DatasetBuilderPanel'
 import { ImageUploader } from './components/ImageUploader'
 import { MeasurementCanvas } from './components/MeasurementCanvas'
-import { ModeSelector } from './components/ModeSelector'
+import { ModeTabs } from './components/ModeTabs'
 import { ReportPanel } from './components/ReportPanel'
-import { ResultPanel } from './components/ResultPanel'
 import { ValidationPanel } from './components/ValidationPanel'
 import { WeldResultTable } from './components/WeldResultTable'
-import { WeldRoiAnalysisPanel } from './components/WeldRoiAnalysisPanel'
+import { WorkPanel } from './components/WorkPanel'
 import {
   analyzeImageWithBackend,
   analyzeWeldRoiWithBackend,
@@ -31,6 +31,10 @@ import {
   type Point2D,
   type ValidationComparison,
 } from './types/measurement'
+import {
+  getCalibrationUiStatus,
+  isCalibrationConfirmed,
+} from './utils/calibration'
 import {
   createDatasetLabel,
   deriveSampleNameFromFilename,
@@ -140,7 +144,7 @@ function App() {
       computeMeasurementResult(
         state.referenceSegment,
         state.weldPath,
-        state.knownLengthMm,
+        state.confirmedReferenceLengthMm,
         Boolean(state.imageUrl),
         {
           imageQuality,
@@ -150,19 +154,53 @@ function App() {
     [
       state.referenceSegment,
       state.weldPath,
-      state.knownLengthMm,
+      state.confirmedReferenceLengthMm,
       state.imageUrl,
       imageQuality,
       summary.averageConfidence,
     ],
   )
 
+  const calibrationStatus = useMemo(
+    () =>
+      getCalibrationUiStatus({
+        segment: state.referenceSegment,
+        draftReferenceLengthMm: state.draftReferenceLengthMm,
+        confirmedReferenceLengthMm: state.confirmedReferenceLengthMm,
+      }),
+    [
+      state.referenceSegment,
+      state.draftReferenceLengthMm,
+      state.confirmedReferenceLengthMm,
+    ],
+  )
+
+  const calibrationReady = isCalibrationConfirmed(calibrationStatus)
+
   const nextWeldLabel = `W${state.nextWeldNumber}`
   const canSave =
+    calibrationReady &&
     result.mmPerPx !== null &&
     result.weldLengthMm !== null &&
     result.confidenceBreakdown.measurement.score !== null &&
     state.weldPath.points.length >= 2
+
+  const canConfirmReferenceLength =
+    Boolean(state.referenceSegment.start) &&
+    Boolean(state.referenceSegment.end) &&
+    state.draftReferenceLengthMm > 0
+
+  const canSaveRoi =
+    calibrationReady &&
+    Boolean(roiAnalyzeResult) &&
+    !roiResultSaved &&
+    result.mmPerPx !== null &&
+    (roiAnalyzeResult?.confidence_score ?? 0) >= 70
+
+  const canImportRoiToManual = Boolean(
+    roiAnalyzeResult &&
+      (roiAnalyzeResult.centerline_points?.length ?? 0) >= 2,
+  )
 
   const referenceCount =
     Number(Boolean(state.referenceSegment.start)) +
@@ -184,7 +222,8 @@ function App() {
         ...createInitialMeasurementState(),
         imageUrl: URL.createObjectURL(file),
         imageFileName: file.name,
-        knownLengthMm: prev.knownLengthMm,
+        draftReferenceLengthMm: prev.draftReferenceLengthMm,
+        confirmedReferenceLengthMm: 0,
       }
     })
     setUploadedFile(file)
@@ -278,10 +317,13 @@ function App() {
     setRoiResultSaved(false)
     setBackendStatus('connected')
     setHint(
-      `ROI 분석 완료 · ${response.data.estimated_pixel_length.toFixed(1)} px` +
+      `ROI 후보 분석 완료 · ${response.data.estimated_pixel_length.toFixed(1)} px` +
         (response.data.estimated_length_mm !== null
           ? ` / ${response.data.estimated_length_mm.toFixed(2)} mm`
-          : ''),
+          : '') +
+        ` · ${response.data.analysis_method ?? 'estimate'}` +
+        ` · 중심선 ${(response.data.centerline_points?.length ?? 0)}점` +
+        ' (참고용 · 수동 경로로 가져와 확인하세요)',
     )
   }
 
@@ -298,15 +340,33 @@ function App() {
     )
   }
 
-  const handleKnownLengthChange = (knownLengthMm: number) => {
+  const handleDraftReferenceLengthChange = (draftReferenceLengthMm: number) => {
     setState((prev) => ({
       ...prev,
-      knownLengthMm,
+      draftReferenceLengthMm,
+    }))
+  }
+
+  const handleConfirmReferenceLength = () => {
+    if (
+      !state.referenceSegment.start ||
+      !state.referenceSegment.end ||
+      !(state.draftReferenceLengthMm > 0)
+    ) {
+      setHint('기준점 A–B와 0보다 큰 기준 길이가 필요합니다.')
+      return
+    }
+
+    const lengthMm = state.draftReferenceLengthMm
+    setState((prev) => ({
+      ...prev,
+      confirmedReferenceLengthMm: lengthMm,
       referenceSegment: {
         ...prev.referenceSegment,
-        knownLengthMm,
+        knownLengthMm: lengthMm,
       },
     }))
+    setHint('기준 길이가 설정되었습니다.')
   }
 
   const handleImageLoad = useCallback((size: ImageNaturalSize) => {
@@ -340,7 +400,13 @@ function App() {
       if (!segment.start) {
         setState((prev) => ({
           ...prev,
-          referenceSegment: { ...prev.referenceSegment, start: point },
+          confirmedReferenceLengthMm: 0,
+          referenceSegment: {
+            ...prev.referenceSegment,
+            start: point,
+            end: null,
+            knownLengthMm: 0,
+          },
         }))
         setHint('기준점 A가 지정되었습니다. B 점을 선택하세요.')
         return
@@ -349,20 +415,30 @@ function App() {
       if (!segment.end) {
         setState((prev) => ({
           ...prev,
-          referenceSegment: { ...prev.referenceSegment, end: point },
+          confirmedReferenceLengthMm: 0,
+          referenceSegment: {
+            ...prev.referenceSegment,
+            end: point,
+            knownLengthMm: 0,
+          },
         }))
-        setHint('기준점 B가 지정되었습니다. 실제 길이를 mm로 입력하세요.')
+        setHint(
+          '기준점 B가 지정되었습니다. 실제 길이를 mm로 입력한 뒤 「기준 길이 설정」을 누르세요.',
+        )
         return
       }
 
       setState((prev) => ({
         ...prev,
+        confirmedReferenceLengthMm: 0,
         referenceSegment: {
-          ...createEmptyReferenceSegment(prev.knownLengthMm),
+          ...createEmptyReferenceSegment(0),
           start: point,
         },
       }))
-      setHint('기존 기준선을 초기화하고 새 기준점 A부터 다시 지정합니다.')
+      setHint(
+        '기존 기준선과 캘리브레이션을 초기화하고 새 기준점 A부터 다시 지정합니다.',
+      )
       return
     }
 
@@ -409,6 +485,11 @@ function App() {
   }
 
   const handleSaveWeld = () => {
+    if (!calibrationReady) {
+      setHint('측정 결과 저장 전에 「기준 길이 설정」으로 캘리브레이션을 완료하세요.')
+      return
+    }
+
     const saved = createSavedWeldResult({
       weldPath: state.weldPath,
       draft: result,
@@ -432,9 +513,39 @@ function App() {
     )
   }
 
+  const handleImportRoiToManual = () => {
+    const points = roiAnalyzeResult?.centerline_points
+    if (!points || points.length < 2) {
+      setHint('가져올 ROI 후보 중심선이 없습니다. 먼저 분석을 실행하세요.')
+      return
+    }
+
+    setState((prev) => ({
+      ...prev,
+      mode: 'weld',
+      weldPath: {
+        id: crypto.randomUUID(),
+        points: points.map((p) => ({ x: p.x, y: p.y })),
+      },
+    }))
+    setHint(
+      `ROI 후보 중심선 ${points.length}점을 수동 경로로 가져왔습니다. 점을 보정한 뒤 「측정 결과 저장」으로 확정하세요.`,
+    )
+  }
+
   const handleSaveRoiResult = () => {
+    if (!calibrationReady) {
+      setHint('ROI 결과 저장 전에 「기준 길이 설정」으로 캘리브레이션을 완료하세요.')
+      return
+    }
     if (!roiAnalyzeResult) {
       setHint('저장할 ROI 분석 결과가 없습니다.')
+      return
+    }
+    if (roiAnalyzeResult.confidence_score < 70) {
+      setHint(
+        '신뢰도 70 미만입니다. 「ROI 후보를 수동 경로로 가져오기」로 보정 후 저장하세요.',
+      )
       return
     }
 
@@ -464,11 +575,11 @@ function App() {
     }))
     setRoiResultSaved(true)
     setHint(
-      `${saved.label} ROI OpenCV 결과 저장 완료` +
+      `${saved.label} ROI 후보 결과 저장 완료` +
         (saved.actualLengthMm !== null
           ? ` (${saved.actualLengthMm.toFixed(2)} mm).`
           : ' (캘리브레이션 없음).') +
-        ' 다음 ROI를 선택하거나 다시 분석하세요.',
+        ' 참고용 추정값입니다. 다음 ROI를 선택하거나 확인하세요.',
     )
   }
 
@@ -508,9 +619,12 @@ function App() {
   const handleResetReference = () => {
     setState((prev) => ({
       ...prev,
-      referenceSegment: createEmptyReferenceSegment(prev.knownLengthMm),
+      confirmedReferenceLengthMm: 0,
+      referenceSegment: createEmptyReferenceSegment(0),
     }))
-    setHint('기준점이 초기화되었습니다. (저장된 용접부는 유지)')
+    setHint(
+      '기준점이 초기화되었고 캘리브레이션이 무효화되었습니다. (저장된 용접부는 유지)',
+    )
   }
 
   const handleResetWeld = () => {
@@ -547,17 +661,27 @@ function App() {
       if (state.referenceSegment.end) {
         setState((prev) => ({
           ...prev,
-          referenceSegment: { ...prev.referenceSegment, end: null },
+          confirmedReferenceLengthMm: 0,
+          referenceSegment: {
+            ...prev.referenceSegment,
+            end: null,
+            knownLengthMm: 0,
+          },
         }))
-        setHint('기준점 B를 되돌렸습니다.')
+        setHint('기준점 B를 되돌렸습니다. 캘리브레이션이 무효화되었습니다.')
         return
       }
       if (state.referenceSegment.start) {
         setState((prev) => ({
           ...prev,
-          referenceSegment: { ...prev.referenceSegment, start: null },
+          confirmedReferenceLengthMm: 0,
+          referenceSegment: {
+            ...prev.referenceSegment,
+            start: null,
+            knownLengthMm: 0,
+          },
         }))
-        setHint('기준점 A를 되돌렸습니다.')
+        setHint('기준점 A를 되돌렸습니다. 캘리브레이션이 무효화되었습니다.')
       }
       return
     }
@@ -577,7 +701,8 @@ function App() {
     setState((prev) => ({
       ...prev,
       mode: 'reference',
-      knownLengthMm: 0,
+      draftReferenceLengthMm: 0,
+      confirmedReferenceLengthMm: 0,
       referenceSegment: createEmptyReferenceSegment(0),
       weldPath: createEmptyWeldPath(),
       roi: null,
@@ -597,62 +722,122 @@ function App() {
 
   const controlsDisabled = !state.imageUrl
 
+  const stepUploadDone = Boolean(state.imageUrl)
+  const stepCalibDone = calibrationReady && result.mmPerPx !== null
+  const stepMeasureDone =
+    state.weldPath.points.length >= 2 ||
+    Boolean(state.roi) ||
+    Boolean(roiAnalyzeResult)
+  const stepSaveDone = state.savedWelds.length > 0
+  const stepReportDone = validations.length > 0
+
+  const statusManual = state.savedWelds.some(
+    (w) => w.measurementMethod === 'manual',
+  )
+  const statusRoi = state.savedWelds.some(
+    (w) => w.measurementMethod === 'roi-opencv',
+  )
+  const statusDataset = datasetLabels.length > 0
+
+  const qualityScore =
+    imageQuality?.overallImageQualityScore ??
+    analyzeResult?.quality_result?.quality_score ??
+    null
+
   return (
-    <div className="app-shell min-h-svh text-slate-800">
-      <div className="mx-auto flex min-h-svh max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
-        <header className="mb-6 flex flex-col gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-800">
-              Vision Measurement Assistant
+    <div className="min-h-svh bg-[var(--saas-bg)] text-slate-800">
+      <div className="mx-auto flex min-h-svh max-w-[1280px] flex-col px-4 py-6 sm:px-6 lg:px-8">
+        <header className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">
+              Vision Measurement
             </p>
-            <h1 className="mt-1 font-[family-name:var(--font-display)] text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
+            <h1 className="mt-2 font-[family-name:var(--font-display)] text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
               WeldMeasure AI
             </h1>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-              CAD 기준 치수 기반 용접 길이 측정 · ROI 반자동 후보 추출
+            <p className="mt-2 text-sm leading-relaxed text-slate-500 sm:text-base">
+              CAD 기준 치수와 이미지 분석을 활용한 용접 길이 측정 보조 툴
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 self-start rounded-md border border-blue-800/20 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 sm:self-auto">
-            <span className="h-1.5 w-1.5 rounded-sm bg-blue-600" />
-            Manual + OpenCV ROI MVP
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            <span className={`saas-pill ${statusManual ? 'saas-pill-on' : ''}`}>
+              Manual Ready{statusManual ? ' ✓' : ''}
+            </span>
+            <span className={`saas-pill ${statusRoi ? 'saas-pill-on' : ''}`}>
+              ROI OpenCV{statusRoi ? ' ✓' : ''}
+            </span>
+            <span
+              className={`saas-pill ${statusDataset ? 'saas-pill-ready' : ''}`}
+            >
+              Dataset Ready{statusDataset ? ' ✓' : ''}
+            </span>
+            <span
+              className={`saas-pill ${
+                backendStatus === 'connected'
+                  ? 'saas-pill-ready'
+                  : backendStatus === 'disconnected'
+                    ? 'saas-pill-warn'
+                    : ''
+              }`}
+            >
+              Backend{' '}
+              {backendStatus === 'connected'
+                ? 'ON'
+                : backendStatus === 'checking'
+                  ? '…'
+                  : 'OFF'}
+            </span>
           </div>
         </header>
 
-        <div className="mb-5 rounded-lg border border-slate-200 bg-white/80 p-4 shadow-sm backdrop-blur">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-            사용 순서
-          </p>
-          <ol className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">1.</span> 제품 사진
-              업로드
-            </li>
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">2.</span> 기준 A–B +
-              mm 입력
-            </li>
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">3.</span> 수동 경로
-              또는 ROI 지정
-            </li>
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">4.</span> ROI 용접
-              후보 분석
-            </li>
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">5.</span> W1/W2 수동
-              저장
-            </li>
-            <li className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-              <span className="font-semibold text-blue-700">6.</span> CSV /
-              리포트 · AI 라벨 export
-            </li>
-          </ol>
+        <div className="saas-card mb-6 p-4 sm:p-5">
+          <CompactStepper
+            steps={[
+              {
+                id: 'upload',
+                label: '이미지 업로드',
+                done: stepUploadDone,
+                active: !stepUploadDone,
+              },
+              {
+                id: 'calib',
+                label: '기준 치수 설정',
+                done: stepCalibDone,
+                active: stepUploadDone && !stepCalibDone,
+              },
+              {
+                id: 'measure',
+                label: '측정 방식 선택',
+                done: stepMeasureDone,
+                active: stepCalibDone && !stepMeasureDone,
+              },
+              {
+                id: 'save',
+                label: '결과 저장',
+                done: stepSaveDone,
+                active: stepMeasureDone && !stepSaveDone,
+              },
+              {
+                id: 'report',
+                label: '검증/리포트',
+                done: stepReportDone,
+                active: stepSaveDone && !stepReportDone,
+              },
+            ]}
+          />
         </div>
 
-        <main className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(300px,0.95fr)]">
-          <section className="flex min-w-0 flex-col gap-4">
-            <div className="rounded-lg border border-slate-200 bg-white/80 p-4 shadow-sm backdrop-blur">
+        <main className="grid flex-1 gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(300px,0.95fr)]">
+          <section className="saas-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-slate-950">
+                  Image Workspace
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  이미지 위에서 기준선, 측정 경로, ROI, AI 라벨을 지정합니다.
+                </p>
+              </div>
               <ImageUploader
                 fileName={state.imageFileName}
                 onUpload={handleUpload}
@@ -660,115 +845,28 @@ function App() {
               />
             </div>
 
-            <BackendPanel
-              connectionStatus={backendStatus}
-              onRecheck={() => {
-                void refreshBackendHealth()
-              }}
-              hasImage={Boolean(uploadedFile)}
-              isAnalyzing={isAnalyzing}
-              onAnalyze={() => {
-                void handleBackendAnalyze()
-              }}
-              analyzeError={analyzeError}
-              analyzeResult={analyzeResult}
-            />
-
-            <WeldRoiAnalysisPanel
-              roi={state.roi}
-              hasImage={Boolean(uploadedFile)}
-              mmPerPx={result.mmPerPx}
-              isAnalyzing={isRoiAnalyzing}
-              error={roiAnalyzeError}
-              result={roiAnalyzeResult}
-              nextWeldLabel={nextWeldLabel}
-              canSaveResult={Boolean(roiAnalyzeResult) && !roiResultSaved}
-              onAnalyze={() => {
-                void handleRoiAnalyze()
-              }}
-              onClearResult={() => {
-                setRoiAnalyzeResult(null)
-                setRoiAnalyzeError(null)
-                setRoiResultSaved(false)
-              }}
-              onSaveResult={handleSaveRoiResult}
-            />
-
-            <div className="rounded-lg border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={!canSave}
-                  onClick={handleSaveWeld}
-                  className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
-                >
-                  측정 결과 저장 ({nextWeldLabel})
-                </button>
-                <button
-                  type="button"
-                  disabled={controlsDisabled}
-                  onClick={handleResetReference}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  기준점 초기화
-                </button>
-                <button
-                  type="button"
-                  disabled={controlsDisabled}
-                  onClick={handleResetWeld}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  용접 경로 초기화
-                </button>
-                <button
-                  type="button"
-                  disabled={controlsDisabled || !state.roi}
-                  onClick={handleResetRoi}
-                  className="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-800 hover:border-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  ROI 초기화
-                </button>
-                <button
-                  type="button"
-                  disabled={controlsDisabled || !canUndo}
-                  onClick={handleUndoLastPoint}
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  마지막 점 되돌리기
-                </button>
-                <button
-                  type="button"
-                  disabled={controlsDisabled}
-                  onClick={handleResetAll}
-                  title="기준·현재 경로·ROI·저장된 용접부를 모두 초기화합니다"
-                  className="rounded-md border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  전체 초기화
-                </button>
+            {(state.imageFileName ||
+              state.imageNaturalSize ||
+              qualityScore !== null) && (
+              <div className="flex flex-wrap gap-2 text-xs text-slate-500">
+                {state.imageFileName && (
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                    {state.imageFileName}
+                  </span>
+                )}
+                {state.imageNaturalSize && (
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1">
+                    {state.imageNaturalSize.width} ×{' '}
+                    {state.imageNaturalSize.height} px
+                  </span>
+                )}
+                {qualityScore !== null && (
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 font-medium text-indigo-800">
+                    품질 {qualityScore}/100
+                  </span>
+                )}
               </div>
-              <p className="mt-2 text-[11px] text-slate-500">
-                ROI 분석 결과는 미리보기이며, 수동 W1/W2 저장 테이블과는
-                분리됩니다.
-              </p>
-              {hint && (
-                <p className="mt-2 text-xs text-blue-800" role="status">
-                  {hint}
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-white/80 p-4 shadow-sm backdrop-blur lg:hidden">
-              <ModeSelector
-                mode={state.mode}
-                onChange={handleModeChange}
-                disabled={!state.imageUrl}
-                referenceCount={referenceCount}
-                weldPointCount={state.weldPath.points.length}
-                hasRoi={Boolean(state.roi)}
-                labelingPointCount={labelDraftPoints.length}
-                labelCount={datasetLabels.length}
-              />
-            </div>
+            )}
 
             <MeasurementCanvas
               imageUrl={state.imageUrl}
@@ -787,23 +885,171 @@ function App() {
               onRoiChange={handleRoiChange}
               onFinalizeLabelDraft={() => finalizeLabelDraft(true)}
             />
+          </section>
 
-            <WeldResultTable
-              welds={state.savedWelds}
-              summary={summary}
-              onDelete={handleDeleteWeld}
-              onExportCsv={handleExportCsv}
+          <aside className="saas-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+            <div>
+              <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-slate-950">
+                Current Task
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                선택한 모드에 맞는 설정과 작업만 표시됩니다.
+              </p>
+            </div>
+
+            <ModeTabs
+              mode={state.mode}
+              onChange={handleModeChange}
+              disabled={!state.imageUrl}
             />
 
+            <BackendPanel
+              connectionStatus={backendStatus}
+              onRecheck={() => {
+                void refreshBackendHealth()
+              }}
+              hasImage={Boolean(uploadedFile)}
+              isAnalyzing={isAnalyzing}
+              onAnalyze={() => {
+                void handleBackendAnalyze()
+              }}
+              analyzeError={analyzeError}
+              analyzeResult={analyzeResult}
+              compact
+            />
+
+            <div className="border-t border-[#E5E7EB] pt-4">
+              <WorkPanel
+                mode={state.mode}
+                disabled={controlsDisabled}
+                draftReferenceLengthMm={state.draftReferenceLengthMm}
+                confirmedReferenceLengthMm={state.confirmedReferenceLengthMm}
+                calibrationStatus={calibrationStatus}
+                onDraftReferenceLengthChange={handleDraftReferenceLengthChange}
+                onConfirmReferenceLength={handleConfirmReferenceLength}
+                canConfirmReferenceLength={canConfirmReferenceLength}
+                result={result}
+                weldPointCount={state.weldPath.points.length}
+                nextWeldLabel={nextWeldLabel}
+                canSave={canSave}
+                onSaveWeld={handleSaveWeld}
+                onResetReference={handleResetReference}
+                onResetWeld={handleResetWeld}
+                onUndo={handleUndoLastPoint}
+                canUndo={canUndo}
+                roi={state.roi}
+                hasImageFile={Boolean(uploadedFile)}
+                isRoiAnalyzing={isRoiAnalyzing}
+                roiError={roiAnalyzeError}
+                roiResult={roiAnalyzeResult}
+                canSaveRoi={canSaveRoi}
+                canImportRoiToManual={canImportRoiToManual}
+                onRoiAnalyze={() => {
+                  void handleRoiAnalyze()
+                }}
+                onClearRoiResult={() => {
+                  setRoiAnalyzeResult(null)
+                  setRoiAnalyzeError(null)
+                  setRoiResultSaved(false)
+                }}
+                onImportRoiToManual={handleImportRoiToManual}
+                onSaveRoi={handleSaveRoiResult}
+                onResetRoi={handleResetRoi}
+                labelDraftCount={labelDraftPoints.length}
+                labelCount={datasetLabels.length}
+                onFinalizeLabel={() => finalizeLabelDraft(false)}
+                onClearLabelDraft={() => {
+                  setLabelDraftPoints([])
+                  setHint('라벨 초안이 취소되었습니다.')
+                }}
+                canFinalizeLabel={labelDraftPoints.length >= 3}
+                onExportYoloTxt={() => {
+                  if (datasetLabels.length === 0) return
+                  const name = sanitizeSampleName(sampleName)
+                  downloadTextFile(generateYoloTxt(datasetLabels), `${name}.txt`)
+                  setHint(`${name}.txt 다운로드를 시작했습니다.`)
+                }}
+                onExportJson={() => {
+                  if (datasetLabels.length === 0) return
+                  const name = sanitizeSampleName(sampleName)
+                  downloadJsonFile(
+                    generateDatasetJson({
+                      labels: datasetLabels,
+                      sampleName: name,
+                      sourceImageName: state.imageFileName,
+                    }),
+                    `${name}.json`,
+                  )
+                  setHint(`${name}.json 다운로드를 시작했습니다.`)
+                }}
+                onExportSampleZip={() => {
+                  if (datasetLabels.length === 0) return
+                  setIsExportingZip(true)
+                  void downloadYoloSampleZip({
+                    sampleName,
+                    labels: datasetLabels,
+                    imageFile: uploadedFile,
+                  })
+                    .then(() => {
+                      setHint(
+                        `${sanitizeSampleName(sampleName)}.zip 다운로드를 시작했습니다.`,
+                      )
+                    })
+                    .catch(() => {
+                      setHint('YOLO 샘플 ZIP 생성에 실패했습니다.')
+                    })
+                    .finally(() => setIsExportingZip(false))
+                }}
+                canExportLabels={datasetLabels.length > 0}
+                isExportingZip={isExportingZip}
+                hint={hint}
+                onResetAll={handleResetAll}
+              />
+            </div>
+          </aside>
+        </main>
+
+        <section className="mt-6 space-y-5">
+          <WeldResultTable
+            welds={state.savedWelds}
+            summary={summary}
+            onDelete={handleDeleteWeld}
+            onExportCsv={handleExportCsv}
+          />
+
+          <div className="saas-card space-y-3 p-5 sm:p-6">
+            <div>
+              <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-slate-950">
+                Advanced Tools
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Validation, Report, Dataset Builder는 필요할 때만 펼쳐
+                사용하세요.
+              </p>
+            </div>
             <ValidationPanel
               welds={state.savedWelds}
               comparisons={validations}
               summary={validationSummary}
+              calibrationReady={calibrationReady}
               onSave={handleSaveValidation}
               onDelete={handleDeleteValidation}
               onExportCsv={handleExportValidationCsv}
             />
-
+            <ReportPanel
+              imageFileName={state.imageFileName}
+              imageNaturalSize={state.imageNaturalSize}
+              imageQuality={imageQuality}
+              knownLengthMm={state.confirmedReferenceLengthMm}
+              referenceLengthPx={result.referenceLengthPx}
+              mmPerPx={result.mmPerPx}
+              welds={state.savedWelds}
+              summary={summary}
+              draft={result}
+              validations={validations}
+              validationSummary={validationSummary}
+              onStatus={setHint}
+            />
             <DatasetBuilderPanel
               hasImage={Boolean(state.imageUrl)}
               labels={datasetLabels}
@@ -890,57 +1136,12 @@ function App() {
                   .finally(() => setIsExportingZip(false))
               }}
             />
+          </div>
+        </section>
 
-            <ReportPanel
-              imageFileName={state.imageFileName}
-              imageNaturalSize={state.imageNaturalSize}
-              imageQuality={imageQuality}
-              knownLengthMm={state.knownLengthMm}
-              referenceLengthPx={result.referenceLengthPx}
-              mmPerPx={result.mmPerPx}
-              welds={state.savedWelds}
-              summary={summary}
-              draft={result}
-              validations={validations}
-              validationSummary={validationSummary}
-              onStatus={setHint}
-            />
-          </section>
-
-          <section className="flex min-w-0 flex-col gap-4">
-            <div className="hidden rounded-lg border border-slate-200 bg-white/80 p-4 shadow-sm backdrop-blur lg:block">
-              <ModeSelector
-                mode={state.mode}
-                onChange={handleModeChange}
-                disabled={!state.imageUrl}
-                referenceCount={referenceCount}
-                weldPointCount={state.weldPath.points.length}
-                hasRoi={Boolean(state.roi)}
-                labelingPointCount={labelDraftPoints.length}
-                labelCount={datasetLabels.length}
-              />
-            </div>
-
-            <ResultPanel
-              knownLengthMm={state.knownLengthMm}
-              onKnownLengthChange={handleKnownLengthChange}
-              imageNaturalSize={state.imageNaturalSize}
-              imageQuality={imageQuality}
-              result={result}
-              weldPointCount={state.weldPath.points.length}
-              nextWeldLabel={nextWeldLabel}
-              canSave={canSave}
-              onSave={handleSaveWeld}
-            />
-          </section>
-        </main>
-
-        <footer className="mt-6 flex flex-col gap-2 border-t border-slate-200/80 pt-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            현재 개발 단계: Manual + OpenCV ROI + Dataset Builder · YOLO/SAM
-            미연동
-          </p>
-          <p className="font-medium text-slate-600">
+        <footer className="mt-8 flex flex-col gap-1 border-t border-[#E5E7EB] pt-4 text-xs text-slate-400 sm:flex-row sm:justify-between">
+          <p>WeldMeasure AI · SaaS-style measurement workspace</p>
+          <p className="font-medium text-slate-500">
             /health · /analyze-image · /analyze-weld-roi
           </p>
         </footer>

@@ -3,9 +3,13 @@
 :root {
   --font-display: 'Sora', sans-serif;
   --font-body: 'IBM Plex Sans', sans-serif;
-  --surface: #e8eef4;
   --ink: #0f172a;
-  --accent: #0f766e;
+  --saas-bg: #f4f6f9;
+  --saas-border: #e5e7eb;
+  --saas-primary: #3730a3;
+  --saas-primary-hover: #312e81;
+  --saas-card-radius: 1rem;
+  --saas-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
 }
 
 @layer base {
@@ -19,11 +23,8 @@
     margin: 0;
     font-family: var(--font-body);
     color: var(--ink);
-    background:
-      radial-gradient(ellipse 80% 50% at 10% -10%, rgba(15, 118, 110, 0.12), transparent 55%),
-      radial-gradient(ellipse 60% 40% at 100% 0%, rgba(30, 64, 175, 0.08), transparent 50%),
-      linear-gradient(180deg, #f4f7fb 0%, #e7edf4 100%);
-    background-attachment: fixed;
+    background: var(--saas-bg);
+    -webkit-font-smoothing: antialiased;
   }
 
   * {
@@ -31,10 +32,81 @@
   }
 }
 
-.app-shell {
-  background-image:
-    linear-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
-  background-size: 28px 28px;
-  background-position: center top;
+@layer components {
+  .saas-card {
+    border: 1px solid var(--saas-border);
+    border-radius: var(--saas-card-radius);
+    background: #ffffff;
+    box-shadow: var(--saas-shadow);
+  }
+
+  .saas-btn-primary {
+    border-radius: 0.75rem;
+    background: var(--saas-primary);
+    color: #fff;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 0.5rem 0.875rem;
+  }
+
+  .saas-btn-primary:hover {
+    background: var(--saas-primary-hover);
+  }
+
+  .saas-btn-primary:disabled {
+    cursor: not-allowed;
+    background: #cbd5e1;
+    color: #64748b;
+  }
+
+  .saas-btn-secondary {
+    border-radius: 0.75rem;
+    border: 1px solid var(--saas-border);
+    background: #fff;
+    color: #334155;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    padding: 0.5rem 0.875rem;
+  }
+
+  .saas-btn-secondary:hover {
+    border-color: #c7d2fe;
+    color: var(--saas-primary);
+  }
+
+  .saas-btn-secondary:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+
+  .saas-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-radius: 9999px;
+    border: 1px solid var(--saas-border);
+    background: #fff;
+    padding: 0.35rem 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #64748b;
+  }
+
+  .saas-pill-on {
+    border-color: #c7d2fe;
+    background: #eef2ff;
+    color: #3730a3;
+  }
+
+  .saas-pill-ready {
+    border-color: #a7f3d0;
+    background: #ecfdf5;
+    color: #047857;
+  }
+
+  .saas-pill-warn {
+    border-color: #fecdd3;
+    background: #fff1f2;
+    color: #be123c;
+  }
 }

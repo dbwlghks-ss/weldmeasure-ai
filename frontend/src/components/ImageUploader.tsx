@@ -14,8 +14,8 @@ export function ImageUploader({ fileName, onUpload, onClear }: ImageUploaderProp
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 shadow-sm transition hover:border-teal-700 hover:text-teal-800">
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="saas-btn-primary inline-flex cursor-pointer items-center gap-2">
         <svg
           aria-hidden="true"
           viewBox="0 0 20 20"
@@ -32,21 +32,15 @@ export function ImageUploader({ fileName, onUpload, onClear }: ImageUploaderProp
           onChange={handleChange}
         />
       </label>
-
-      {fileName ? (
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm text-slate-600" title={fileName}>
-            {fileName}
-          </span>
-          <button
-            type="button"
-            onClick={onClear}
-            className="rounded border border-slate-200 px-2 py-1 text-xs font-medium text-slate-500 hover:border-slate-300 hover:text-slate-800"
-          >
-            초기화
-          </button>
-        </div>
-      ) : (
+      <button
+        type="button"
+        onClick={onClear}
+        disabled={!fileName}
+        className="saas-btn-secondary disabled:opacity-40"
+      >
+        초기화
+      </button>
+      {!fileName && (
         <span className="text-sm text-slate-400">
           JPG, PNG 등 제품 사진을 선택하세요
         </span>

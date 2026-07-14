@@ -62,6 +62,25 @@ Frontend Dataset Builder에서 export한 TXT/ZIP을 그대로 사용할 수 있�
 
 소량 데이터로도 학습은 돌아가지만, 과적합·일반화 부족이 나기 쉽습니다.
 
+## 학습 전 데이터셋 검증 (필수)
+
+학습하기 **전에** 반드시 데이터셋 구성을 검사하세요.
+
+```bash
+python backend/yolo/validate_dataset.py
+python backend/yolo/validate_dataset.py --dataset datasets/weld-seg
+```
+
+검사 내용:
+- train/val 이미지·라벨 개수
+- 파일명 매칭 (missing label / orphan label)
+- 빈 라벨, class_id=0, 좌표 0~1, polygon 점 ≥3, 좌표 개수 짝수
+- 지원 이미지: `.jpg` `.jpeg` `.png` `.webp`
+
+통과 시 `Dataset is ready for YOLO segmentation training.` 이 출력됩니다.  
+`train_yolo_seg.py`도 학습 시작 전 같은 검증을 **자동 실행**합니다 (실패 시 학습 중단).  
+비권장: `--skip-validate`
+
 ## 설치
 
 프로젝트 루트 또는 `backend`에서 가상환경을 활성화한 뒤:

@@ -70,7 +70,22 @@ export interface BackendRoi {
   height: number
 }
 
-export type BackendConfidenceLabel = '신뢰 가능' | '참고 가능' | '재측정 권장'
+export type BackendConfidenceLabel =
+  | '신뢰 가능'
+  | '참고 가능'
+  | '수동 확인 권장'
+  | '재측정 권장'
+
+export type BackendRoiAnalysisMethod =
+  | 'skeleton'
+  | 'pca_projection'
+  | 'min_area_rect'
+  | 'fallback'
+
+export interface BackendCenterlinePoint {
+  x: number
+  y: number
+}
 
 /** Response from POST /analyze-weld-roi */
 export interface BackendWeldRoiResponse {
@@ -86,6 +101,11 @@ export interface BackendWeldRoiResponse {
   warnings: string[]
   message: string
   overlay_image_base64: string | null
+  /** Always true for OpenCV ROI estimates */
+  is_estimate?: boolean
+  analysis_method?: BackendRoiAnalysisMethod
+  /** Full-image pixel coordinates suitable for manual weld path import */
+  centerline_points?: BackendCenterlinePoint[]
   /** Extension hook for future “save as W#” flow */
   savable_preview?: {
     suggested_label?: string
@@ -96,5 +116,7 @@ export interface BackendWeldRoiResponse {
     source?: string
     ready_to_save?: boolean
     note?: string
+    centerline_points?: BackendCenterlinePoint[]
+    analysis_method?: string
   } | null
 }

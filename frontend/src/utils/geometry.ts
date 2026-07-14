@@ -87,11 +87,108 @@ export function computeContainLayout(
   }
 }
 
+/** CSS pixels per image pixel for Fit / 100% / Zoom controls. */
+export const MIN_VIEW_SCALE = 0.25
+export const MAX_VIEW_SCALE = 4
+
+export function clampViewScale(scale: number): number {
+  return clamp(scale, MIN_VIEW_SCALE, MAX_VIEW_SCALE)
+}
+
+/** Contain-fit scale (image px → CSS px). */
+export function computeFitScale(
+  image: ImageNaturalSize,
+  containerWidth: number,
+  containerHeight: number,
+): number {
+  return computeContainLayout(image, containerWidth, containerHeight).scale
+}
+
+/** Centered pan so the scaled image sits in the middle of the container. */
+export function computeCenteredPan(
+  image: ImageNaturalSize,
+  scale: number,
+  containerWidth: number,
+  containerHeight: number,
+): Point2D {
+  return {
+    x: (containerWidth - image.width * scale) / 2,
+    y: (containerHeight - image.height * scale) / 2,
+  }
+}
+
+export interface CanvasViewTransform {
+  /** CSS pixels per image pixel */
+  scale: number
+  /** Canvas top-left offset inside the container (CSS px) */
+  panX: number
+  panY: number
+}
+
+/**
+ * Map a screen/client pointer to original image pixel coordinates,
+ * respecting zoom (scale) and pan.
+ */
+export function screenToImagePoint(
+  clientX: number,
+  clientY: number,
+  container: DOMRect | { left: number; top: number },
+  view: CanvasViewTransform,
+  image: ImageNaturalSize,
+  options?: { allowOutside?: boolean },
+): Point2D | null {
+  if (view.scale <= 0) return null
+  const x = (clientX - container.left - view.panX) / view.scale
+  const y = (clientY - container.top - view.panY) / view.scale
+
+  if (!options?.allowOutside) {
+    if (x < 0 || y < 0 || x > image.width || y > image.height) return null
+  }
+
+  return {
+    x: clamp(x, 0, image.width),
+    y: clamp(y, 0, image.height),
+  }
+}
+
+/** Map image pixel → container-local CSS coordinates. */
+export function imageToScreenPoint(
+  point: Point2D,
+  view: CanvasViewTransform,
+): Point2D {
+  return {
+    x: point.x * view.scale + view.panX,
+    y: point.y * view.scale + view.panY,
+  }
+}
+
+/**
+ * Zoom toward a container-local point (CSS px), keeping that image
+ * location under the pointer.
+ */
+export function zoomAtContainerPoint(
+  view: CanvasViewTransform,
+  nextScale: number,
+  containerX: number,
+  containerY: number,
+): CanvasViewTransform {
+  const scale = clampViewScale(nextScale)
+  if (scale === view.scale) return view
+  const imgX = (containerX - view.panX) / view.scale
+  const imgY = (containerY - view.panY) / view.scale
+  return {
+    scale,
+    panX: containerX - imgX * scale,
+    panY: containerY - imgY * scale,
+  }
+}
+
 /**
  * Map a pointer event on the canvas element to image-pixel coordinates.
  * Assumes the canvas buffer size equals the natural image size and CSS
  * size equals the contain-fit display size (uniform scale, no letterbox
  * inside the canvas element itself).
+ * Prefer screenToImagePoint when an explicit pan/zoom view is used.
  */
 export function canvasEventToImagePoint(
   event: { clientX: number; clientY: number },
@@ -287,6 +384,13 @@ export function createSavedRoiWeldResult(input: {
   const { analysis, weldNumber } = input
   const label = `W${weldNumber}`
   const warnings = [...analysis.warnings]
+  if (
+    !warnings.some(
+      (w) => w.includes('OpenCV 후보') || w.includes('수동 확인'),
+    )
+  ) {
+    warnings.unshift('OpenCV 후보 추정값 · 수동 확인 권장')
+  }
   if (analysis.estimated_length_mm === null) {
     if (!warnings.some((w) => w.includes('캘리브레이션'))) {
       warnings.push('캘리브레이션 없음')
