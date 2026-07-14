@@ -1,13 +1,16 @@
 # WeldMeasure AI
 
-CAD 기준 치수 기반 용접 길이 측정 보조 툴.
+CAD 기준 치수 기반 용접 길이 측정 보조 툴.  
+수동 측정 + OpenCV ROI + (선택) YOLO segmentation 학습 데이터 준비까지 포함합니다.
 
 ## 구조
 
 ```
 weldmeasure-ai/
-├── frontend/   # Vite + React + TypeScript (Manual Measurement MVP)
-└── backend/    # FastAPI skeleton (AI 분석 준비용, 모델 미연동)
+├── frontend/          # Vite + React + TypeScript
+├── backend/           # FastAPI (품질/ROI OpenCV) + yolo/ CLI 스크립트
+└── datasets/
+    └── weld-seg/      # YOLO segmentation 데이터셋 (images/labels/data.yaml)
 ```
 
 ## Frontend 실행
@@ -25,7 +28,9 @@ cd frontend
 npm run build
 ```
 
-## Backend 실행
+주요 프론트 기능: 이미지 업로드, CAD/실측 기준 측정, ROI OpenCV 분석, Manual/ROI 검증, AI 라벨링, YOLO 라벨·ZIP·`data.yaml` export.
+
+## Backend 실행 (API)
 
 Python 3.10+ 권장.
 
@@ -44,10 +49,38 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - Health: `http://localhost:8000/health`
-- Analyze stub: `POST http://localhost:8000/analyze-image` (multipart form field `file`)
+- OpenCV 품질: `POST /analyze-image`
+- OpenCV ROI: `POST /analyze-weld-roi`
 - Swagger UI: `http://localhost:8000/docs`
 
-프론트엔드(Vite) 로컬 주소(`http://localhost:5173`)에 대해 CORS가 열려 있습니다.
+프론트엔드(Vite) 로컬 주소(`http://localhost:5173`)에 대해 CORS가 열려 있습니다.  
+**YOLO 추론은 FastAPI에 아직 연결되어 있지 않습니다.**
+
+## YOLO 학습 준비 흐름
+
+아직 서버 자동 추론이 아니라, **데이터셋 준비 → 별도 스크립트 학습 → 별도 스크립트 예측** 단계입니다.
+
+1. **데이터셋 준비 (Frontend)**  
+   AI 라벨링 모드로 polygon을 그리고 Dataset Builder에서 TXT/ZIP/`data.yaml`을 export합니다.
+2. **파일 배치**  
+   - 이미지 → `datasets/weld-seg/images/train` 또는 `val`  
+   - 라벨 TXT → `datasets/weld-seg/labels/train` 또는 `val`  
+   - 이미지와 라벨 **파일명(확장자 제외)이 동일**해야 합니다.
+3. **학습 (CLI)**  
+   ```bash
+   pip install -r backend/requirements.txt
+   python backend/yolo/train_yolo_seg.py --epochs 30 --imgsz 640 --batch 4
+   ```
+4. **예측 (CLI)**  
+   ```bash
+   python backend/yolo/predict_yolo_seg.py --model runs/segment/train/weights/best.pt --image sample.jpg
+   ```
+
+자세한 설명: [`backend/yolo/README.md`](backend/yolo/README.md), [`datasets/weld-seg/README.md`](datasets/weld-seg/README.md)
+
+권장: 테스트용 **10장 이상**, 포트폴리오용 **30~50장 이상**. CPU 학습은 느릴 수 있습니다.
+
+설치 안내: `ultralytics`는 `backend/requirements.txt`에 포함되어 있으며, `torch`는 ultralytics 의존성으로 설치됩니다. 이 단계에서는 학습을 자동 실행하지 않습니다.
 
 ## Vercel 배포 (Frontend)
 
@@ -64,7 +97,6 @@ GitHub 리포지토리를 연결한 뒤 Vercel에서 프로젝트를 Import합�
 참고:
 - 배포 대상은 Frontend만 해당합니다. FastAPI `backend`는 Vercel에 올리지 않습니다.
 - Root Directory를 `frontend`로 지정해야 `package.json`과 Vite 설정을 올바르게 인식합니다.
-- 환경 변수는 현재 MVP 단계에서는 필수가 아닙니다.
 
 ### GitHub → Vercel 권장 순서
 
@@ -75,6 +107,6 @@ GitHub 리포지토리를 연결한 뒤 Vercel에서 프로젝트를 Import합�
 
 ## 현재 단계
 
-- Frontend: 수동 측정 MVP (이미지 업로드, 기준 A–B, 다중 용접 저장, 신뢰도, 리포트/CSV)
-- Backend: FastAPI 뼈대만 구성 (`/health`, `/analyze-image` stub)
-- YOLO / SAM / 실제 AI 분석은 아직 연결하지 않음
+- Frontend: 수동 측정, ROI OpenCV, 검증, Dataset Builder (YOLO 라벨 export)
+- Backend API: `/health`, `/analyze-image`, `/analyze-weld-roi` (OpenCV)
+- YOLO: **학습/예측 CLI만** (`backend/yolo/`) — FastAPI 추론·SAM 미연동

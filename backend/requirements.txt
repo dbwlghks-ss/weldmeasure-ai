@@ -6,3 +6,5 @@ numpy>=1.26.0
 # Headless OpenCV is preferred for API servers (same cv2 API as opencv-python)
 opencv-python-headless>=4.10.0
 pydantic>=2.0.0
+# YOLO segmentation training/predict CLI (backend/yolo/*). Torch comes via ultralytics.
+ultralytics>=8.3.0
