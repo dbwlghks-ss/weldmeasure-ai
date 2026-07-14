@@ -2,5 +2,7 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 python-multipart>=0.0.12
 Pillow>=10.0.0
-# Reserved for future vision pipelines (not used by current stub endpoints)
+numpy>=1.26.0
+# Headless OpenCV is preferred for API servers (same cv2 API as opencv-python)
 opencv-python-headless>=4.10.0
+pydantic>=2.0.0

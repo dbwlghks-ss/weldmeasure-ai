@@ -23,6 +23,17 @@ async function parseJsonSafely(response: Response): Promise<unknown> {
   }
 }
 
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object') return fallback
+  const detail = (payload as { detail?: unknown }).detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string }
+    if (typeof first?.msg === 'string') return first.msg
+  }
+  return fallback
+}
+
 /** GET /health — returns connection success without throwing. */
 export async function checkBackendHealth(): Promise<
   BackendRequestResult<BackendHealthResponse>
@@ -57,7 +68,7 @@ export async function checkBackendHealth(): Promise<
   }
 }
 
-/** POST /analyze-image — multipart upload stub analysis. */
+/** POST /analyze-image — OpenCV quality analysis (+ weld stub). */
 export async function analyzeImageWithBackend(
   file: File,
 ): Promise<BackendRequestResult<BackendAnalyzeResponse>> {
@@ -71,15 +82,26 @@ export async function analyzeImageWithBackend(
       signal: AbortSignal.timeout(30000),
     })
 
+    const payload = await parseJsonSafely(response)
+
     if (!response.ok) {
+      if (response.status >= 500 || response.status === 0) {
+        return {
+          ok: false,
+          error: extractErrorMessage(payload, BACKEND_OFFLINE_MESSAGE),
+        }
+      }
       return {
         ok: false,
-        error: `${BACKEND_OFFLINE_MESSAGE} (HTTP ${response.status})`,
+        error: extractErrorMessage(
+          payload,
+          `이미지 분석 요청 실패 (HTTP ${response.status})`,
+        ),
       }
     }
 
-    const data = (await parseJsonSafely(response)) as BackendAnalyzeResponse | null
-    if (!data || data.status !== 'ok' || !data.file) {
+    const data = payload as BackendAnalyzeResponse | null
+    if (!data || data.status !== 'ok' || !data.file || !data.quality_result) {
       return {
         ok: false,
         error: '백엔드 응답 형식이 올바르지 않습니다.',

@@ -1,6 +1,8 @@
-/** Backend API response contracts (FastAPI skeleton). */
+/** Backend API response contracts (FastAPI + OpenCV quality). */
 
 export type BackendConnectionStatus = 'checking' | 'connected' | 'disconnected'
+
+export type BackendQualityLabel = '양호' | '참고 가능' | '재촬영 권장'
 
 export interface BackendHealthResponse {
   status: string
@@ -10,26 +12,39 @@ export interface BackendHealthResponse {
 
 export interface BackendAnalyzeFileInfo {
   filename: string
+  content_type?: string | null
   size_bytes: number
-  width: number | null
-  height: number | null
+  width: number
+  height: number
+  channels?: number
   format: string | null
 }
 
-export interface BackendQualityStub {
+/** OpenCV quality analysis payload from POST /analyze-image */
+export interface BackendQualityResult {
   status: string
-  image_width: number | null
-  image_height: number | null
-  brightness_score: number | null
-  contrast_score: number | null
-  sharpness_score: number | null
-  overall_image_quality_score: number | null
+  engine?: string
+  width: number
+  height: number
+  /** Grayscale mean (0–255) */
+  brightness: number
+  /** Grayscale std deviation */
+  contrast: number
+  /** Laplacian variance */
+  sharpness: number
+  brightness_score?: number
+  contrast_score?: number
+  sharpness_score?: number
+  resolution_score?: number
+  quality_score: number
+  quality_label: BackendQualityLabel
   warnings: string[]
 }
 
-export interface BackendWeldsStub {
+export interface BackendWeldResult {
   status: string
   detected_welds: unknown[]
+  count?: number
   message: string
 }
 
@@ -37,8 +52,8 @@ export interface BackendAnalyzeResponse {
   status: string
   processing_status: string
   file: BackendAnalyzeFileInfo
-  quality: BackendQualityStub
-  welds: BackendWeldsStub
+  quality_result: BackendQualityResult
+  weld_result: BackendWeldResult
   message: string
 }
 
